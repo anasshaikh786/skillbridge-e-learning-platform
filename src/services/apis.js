@@ -8,8 +8,13 @@ const isLocalhost =
   /^(localhost|127\.0\.0\.1|192\.168\.|10\.)/.test(window.location.hostname)
 const DEFAULT_API_URL = isLocalhost ? "http://localhost:4000/api/v1" : PRODUCTION_API_URL
 
+// An old Render service that no longer exists; some Vercel projects still
+// have it in REACT_APP_BASE_URL, so treat it as unset.
+const DEAD_API_HOSTS = ["skillbridge-api.onrender.com"]
+
 const normalizeBaseUrl = (url) => {
   if (!url || !/^https?:\/\//i.test(url)) return DEFAULT_API_URL
+  if (DEAD_API_HOSTS.some((host) => url.includes(host))) return DEFAULT_API_URL
   const trimmed = url.replace(/\/$/, "")
   return trimmed.endsWith("/api/v1") ? trimmed : `${trimmed}/api/v1`
 }
