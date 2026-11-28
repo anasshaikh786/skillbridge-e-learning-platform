@@ -1,19 +1,21 @@
-const DEFAULT_API_URL =
-  "https://skillbridge-e-learning-platform.onrender.com/api/v1"
-const LEGACY_API_URL = "https://skillbridge-api.onrender.com"
+// Create React App only exposes env vars prefixed with REACT_APP_.
+// (The old .env used VITE_APP_BASE_URL, which CRA silently ignores.)
+// Fallback when REACT_APP_BASE_URL isn't set: local API in development,
+// the Render deployment everywhere else.
+const PRODUCTION_API_URL = "https://skillbridge-e-learning-platform.onrender.com/api/v1"
+const isLocalhost =
+  typeof window !== "undefined" &&
+  /^(localhost|127\.0\.0\.1|192\.168\.|10\.)/.test(window.location.hostname)
+const DEFAULT_API_URL = isLocalhost ? "http://localhost:4000/api/v1" : PRODUCTION_API_URL
 
 const normalizeBaseUrl = (url) => {
-  if (!url || !/^https?:\/\//i.test(url) || url.startsWith(LEGACY_API_URL)) {
-    return DEFAULT_API_URL
-  }
-
-  const trimmedUrl = url.replace(/\/$/, "")
-  return trimmedUrl.endsWith("/api/v1") ? trimmedUrl : `${trimmedUrl}/api/v1`
+  if (!url || !/^https?:\/\//i.test(url)) return DEFAULT_API_URL
+  const trimmed = url.replace(/\/$/, "")
+  return trimmed.endsWith("/api/v1") ? trimmed : `${trimmed}/api/v1`
 }
 
-const BASE_URL = normalizeBaseUrl(process.env.REACT_APP_BASE_URL)
+export const BASE_URL = normalizeBaseUrl(process.env.REACT_APP_BASE_URL)
 
-// AUTH ENDPOINTS
 export const endpoints = {
   SENDOTP_API: BASE_URL + "/auth/sendotp",
   SIGNUP_API: BASE_URL + "/auth/signup",
@@ -22,21 +24,20 @@ export const endpoints = {
   RESETPASSWORD_API: BASE_URL + "/auth/reset-password",
 }
 
-// PROFILE ENDPOINTS
 export const profileEndpoints = {
   GET_USER_DETAILS_API: BASE_URL + "/profile/getUserDetails",
   GET_USER_ENROLLED_COURSES_API: BASE_URL + "/profile/getEnrolledCourses",
   GET_INSTRUCTOR_DATA_API: BASE_URL + "/profile/instructorDashboard",
+  GET_WISHLIST_API: BASE_URL + "/profile/wishlist",
+  TOGGLE_WISHLIST_API: BASE_URL + "/profile/wishlist/toggle",
 }
 
-// STUDENTS ENDPOINTS
 export const studentEndpoints = {
   COURSE_PAYMENT_API: BASE_URL + "/payment/capturePayment",
   COURSE_VERIFY_API: BASE_URL + "/payment/verifyPayment",
   SEND_PAYMENT_SUCCESS_EMAIL_API: BASE_URL + "/payment/sendPaymentSuccessEmail",
 }
 
-// COURSE ENDPOINTS
 export const courseEndpoints = {
   GET_ALL_COURSE_API: BASE_URL + "/course/getAllCourses",
   COURSE_DETAILS_API: BASE_URL + "/course/getCourseDetails",
@@ -57,29 +58,33 @@ export const courseEndpoints = {
   CREATE_RATING_API: BASE_URL + "/course/createRating",
 }
 
-// RATINGS AND REVIEWS
 export const ratingsEndpoints = {
   REVIEWS_DETAILS_API: BASE_URL + "/course/getReviews",
 }
 
-// CATAGORIES API
 export const categories = {
   CATEGORIES_API: BASE_URL + "/course/showAllCategories",
 }
 
-// CATALOG PAGE DATA
 export const catalogData = {
   CATALOGPAGEDATA_API: BASE_URL + "/course/getCategoryPageDetails",
 }
-// CONTACT-US API
+
 export const contactusEndpoint = {
   CONTACT_US_API: BASE_URL + "/reach/contact",
 }
 
-// SETTINGS PAGE API
 export const settingsEndpoints = {
   UPDATE_DISPLAY_PICTURE_API: BASE_URL + "/profile/updateDisplayPicture",
   UPDATE_PROFILE_API: BASE_URL + "/profile/updateProfile",
   CHANGE_PASSWORD_API: BASE_URL + "/auth/changepassword",
   DELETE_PROFILE_API: BASE_URL + "/profile/deleteProfile",
+}
+
+export const aiEndpoints = {
+  STATUS_API: BASE_URL + "/ai/status",
+  TUTOR_API: (courseId) => `${BASE_URL}/ai/tutor/${courseId}`,
+  ADVISOR_API: BASE_URL + "/ai/advisor",
+  QUIZ_API: (courseId) => `${BASE_URL}/ai/quiz/${courseId}`,
+  COURSE_ASSIST_API: BASE_URL + "/ai/course-assist",
 }

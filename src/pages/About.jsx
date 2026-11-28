@@ -1,123 +1,88 @@
-import React from "react"
+import { FiCompass, FiCpu, FiHeart, FiUsers } from "react-icons/fi"
+import { Link } from "react-router-dom"
 
+import Banner1 from "../assets/Images/aboutus1.webp"
+import Banner2 from "../assets/Images/aboutus2.webp"
+import Banner3 from "../assets/Images/aboutus3.webp"
 import FoundingStory from "../assets/Images/FoundingStory.png"
-import BannerImage1 from "../assets/Images/aboutus1.webp"
-import BannerImage2 from "../assets/Images/aboutus2.webp"
-import BannerImage3 from "../assets/Images/aboutus3.webp"
 import Footer from "../components/Common/Footer"
-import ReviewSlider from "../components/Common/ReviewSlider"
-import ContactFormSection from "../components/core/AboutPage/ContactFormSection"
-import LearningGrid from "../components/core/AboutPage/LearningGrid"
-import Quote from "../components/core/AboutPage/Quote"
-import StatsComponenet from "../components/core/AboutPage/Stats"
-import HighlightText from "../components/core/HomePage/HighlightText"
 
-const About = () => {
+const values = [
+  [FiCompass, "Practical first", "Every course is built around projects you'd actually ship at work."],
+  [FiCpu, "AI as a study partner", "AI should explain, quiz and guide, grounded in the course, never replacing the teacher."],
+  [FiUsers, "Learners & teachers", "Instructors own their content; learners get a focused, distraction-free experience."],
+  [FiHeart, "Accessible", "Free courses, fair pricing and a platform that works on any device."],
+]
+
+export default function About() {
   return (
-    <div>
-      <section className="bg-richblack-700">
-        <div className="relative mx-auto flex w-11/12 max-w-maxContent flex-col justify-between gap-10 text-center text-white">
-          <header className="mx-auto py-20 text-4xl font-semibold lg:w-[70%]">
-            Driving Innovation in Online Education for a
-            <HighlightText text={"Brighter Future"} />
-            <p className="mx-auto mt-3 text-center text-base font-medium text-richblack-300 lg:w-[95%]">
-              SkillBridge is at the forefront of driving innovation in online
-              education. We're passionate about creating a brighter future by
-              offering cutting-edge courses, leveraging emerging technologies,
-              and nurturing a vibrant learning community.
-            </p>
-          </header>
-          <div className="sm:h-[70px] lg:h-[150px]"></div>
-          <div className="absolute bottom-0 left-[50%] grid w-[100%] translate-x-[-50%] translate-y-[30%] grid-cols-3 gap-3 lg:gap-5">
-            <img src={BannerImage1} alt="" />
-            <img src={BannerImage2} alt="" />
-            <img src={BannerImage3} alt="" />
-          </div>
-        </div>
-      </section>
-
-      <section className="border-b border-richblack-700">
-        <div className="mx-auto flex w-11/12 max-w-maxContent flex-col justify-between gap-10 text-richblack-500">
-          <div className="h-[100px] "></div>
-          <Quote />
-        </div>
-      </section>
-
-      <section>
-        <div className="mx-auto flex w-11/12 max-w-maxContent flex-col justify-between gap-10 text-richblack-500">
-          <div className="flex flex-col items-center gap-10 lg:flex-row justify-between">
-            <div className="my-24 flex lg:w-[50%] flex-col gap-10">
-              <h1 className="bg-gradient-to-br from-[#833AB4] via-[#FD1D1D] to-[#FCB045] bg-clip-text text-4xl font-semibold text-transparent lg:w-[70%] ">
-                Our Founding Story
-              </h1>
-              <p className="text-base font-medium text-richblack-300 lg:w-[95%]">
-                Our e-learning platform was born out of a shared vision and
-                passion for transforming education. It all began with a group of
-                educators, technologists, and lifelong learners who recognized
-                the need for accessible, flexible, and high-quality learning
-                opportunities in a rapidly evolving digital world.
-              </p>
-              <p className="text-base font-medium text-richblack-300 lg:w-[95%]">
-                As experienced educators ourselves, we witnessed firsthand the
-                limitations and challenges of traditional education systems. We
-                believed that education should not be confined to the walls of a
-                classroom or restricted by geographical boundaries. We
-                envisioned a platform that could bridge these gaps and empower
-                individuals from all walks of life to unlock their full
-                potential.
-              </p>
-            </div>
-
-            <div>
+    <>
+      <section className="relative overflow-hidden">
+        <div className="aurora pointer-events-none absolute inset-0" />
+        <div className="container-x relative py-20 text-center">
+          <p className="text-sm font-semibold uppercase tracking-wider text-brand-300">About SkillBridge</p>
+          <h1 className="mx-auto mt-4 max-w-3xl text-4xl font-extrabold leading-tight sm:text-5xl">
+            Bridging the gap between <span className="gradient-text">learning and doing</span>
+          </h1>
+          <p className="mx-auto mt-6 max-w-2xl text-lg text-ink-300">
+            SkillBridge is an ed-tech platform where instructors publish hands-on courses and learners
+            study with an AI tutor that understands the material they're working through.
+          </p>
+          <div className="mt-14 grid grid-cols-3 gap-3 sm:gap-5">
+            {[Banner1, Banner2, Banner3].map((src, i) => (
               <img
-                src={FoundingStory}
+                key={i}
+                src={src}
                 alt=""
-                className="shadow-[0_0_20px_0] shadow-[#FC6767]"
+                className="aspect-[4/3] w-full rounded-2xl border border-ink-700 object-cover"
               />
-            </div>
-          </div>
-          <div className="flex flex-col items-center lg:gap-10 lg:flex-row justify-between">
-            <div className="my-24 flex lg:w-[40%] flex-col gap-10">
-              <h1 className="bg-gradient-to-b from-[#FF512F] to-[#F09819] bg-clip-text text-4xl font-semibold text-transparent lg:w-[70%] ">
-                Our Vision
-              </h1>
-              <p className="text-base font-medium text-richblack-300 lg:w-[95%]">
-                With this vision in mind, we set out on a journey to create an
-                e-learning platform that would revolutionize the way people
-                learn. Our team of dedicated experts worked tirelessly to
-                develop a robust and intuitive platform that combines
-                cutting-edge technology with engaging content, fostering a
-                dynamic and interactive learning experience.
-              </p>
-            </div>
-            <div className="my-24 flex lg:w-[40%] flex-col gap-10">
-              <h1 className="bg-gradient-to-b from-[#1FA2FF] via-[#12D8FA] to-[#A6FFCB] text-transparent bg-clip-text text-4xl font-semibold lg:w-[70%] ">
-              Our Mission
-              </h1>
-              <p className="text-base font-medium text-richblack-300 lg:w-[95%]">
-              Our mission goes beyond just delivering courses online. We wanted to create a vibrant community of learners, where individuals can connect, collaborate, and learn from one another. We believe that knowledge thrives in an environment of sharing and dialogue, and we foster this spirit of collaboration through forums, live sessions, and networking opportunities.
-              </p>
-            </div>
+            ))}
           </div>
         </div>
       </section>
 
-      <StatsComponenet />
-      <section className="mx-auto mt-20 flex w-11/12 max-w-maxContent flex-col justify-between gap-10 text-white">
-        <LearningGrid />
-        <ContactFormSection />
+      <section className="container-x grid items-center gap-12 py-20 lg:grid-cols-2">
+        <div>
+          <h2 className="section-title">Why we built it</h2>
+          <p className="mt-5 leading-7 text-ink-300">
+            Online courses are everywhere, but learners still get stuck alone at 11pm on a concept
+            the video glossed over. Forums are slow; generic chatbots don't know what your
+            instructor actually taught.
+          </p>
+          <p className="mt-4 leading-7 text-ink-300">
+            So every SkillBridge course comes with a tutor that retrieves answers from that
+            course's lectures and notes, cites them, and turns any lecture into a practice quiz.
+            Instructors get an AI writing assistant to plan and describe their courses faster.
+          </p>
+        </div>
+        <img src={FoundingStory} alt="" className="w-full rounded-3xl border border-ink-700 shadow-glow" />
       </section>
 
-      <div className="relative mx-auto my-20 flex w-11/12 max-w-maxContent flex-col items-center justify-between gap-8 bg-richblack-900 text-white">
-        {/* Reviws from Other Learner */}
-        <h1 className="text-center text-4xl font-semibold mt-8">
-          Reviews from other learners
-        </h1>
-        <ReviewSlider />
-      </div>
+      <section className="container-x py-12">
+        <h2 className="section-title mb-10 text-center">What we believe</h2>
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          {values.map(([Icon, title, text]) => (
+            <div key={title} className="card p-6">
+              <span className="grid h-11 w-11 place-items-center rounded-xl bg-brand-500/15 text-xl text-brand-300">
+                <Icon />
+              </span>
+              <h3 className="mt-5 text-lg font-semibold">{title}</h3>
+              <p className="mt-2 text-sm leading-6 text-ink-300">{text}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="container-x py-16">
+        <div className="card flex flex-col items-center gap-6 p-10 text-center sm:flex-row sm:text-left">
+          <div className="flex-1">
+            <h2 className="text-2xl font-bold">Have a question or an idea?</h2>
+            <p className="mt-2 text-ink-300">We'd love to hear from learners and instructors alike.</p>
+          </div>
+          <Link to="/contact" className="btn-primary btn-lg">Contact us</Link>
+        </div>
+      </section>
       <Footer />
-    </div>
+    </>
   )
 }
-
-export default About

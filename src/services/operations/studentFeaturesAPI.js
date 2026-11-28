@@ -1,143 +1,105 @@
 import { toast } from "react-hot-toast"
 
-import rzpLogo from "../../assets/Logo/rzp_logo.png"
 import { resetCart } from "../../slices/cartSlice"
 import { setPaymentLoading } from "../../slices/courseSlice"
-import { apiConnector } from "../apiConnector"
+import { apiConnector, errorMessage } from "../apiConnector"
 import { studentEndpoints } from "../apis"
+import { getUserDetails } from "./profileAPI"
 
-const {
-  COURSE_PAYMENT_API,
-  COURSE_VERIFY_API,
-  SEND_PAYMENT_SUCCESS_EMAIL_API,
-} = studentEndpoints
+const { COURSE_PAYMENT_API, COURSE_VERIFY_API, SEND_PAYMENT_SUCCESS_EMAIL_API } =
+  studentEndpoints
 
-// Load the Razorpay SDK from the CDN
 function loadScript(src) {
   return new Promise((resolve) => {
+    if (document.querySelector(`script[src="${src}"]`)) return resolve(true)
     const script = document.createElement("script")
     script.src = src
-    script.onload = () => {
-      resolve(true)
-    }
-    script.onerror = () => {
-      resolve(false)
-    }
+    script.onload = () => resolve(true)
+    script.onerror = () => resolve(false)
     document.body.appendChild(script)
   })
 }
 
-// Buy the Course
-export async function BuyCourse(
-  token,
-  courses,
-  user_details,
-  navigate,
-  dispatch
-) {
-  const toastId = toast.loading("Loading...")
-  try {
-    // Loading the script of Razorpay SDK
-    const res = await loadScript("https://checkout.razorpay.com/v1/checkout.js")
+const afterEnroll = (dispatch, navigate, message) => {
+  toast.success(message)
+  dispatch(resetCart())
+  dispatch(getUserDetails())
+  navigate("/dashboard/enrolled-courses")
+}
 
-    if (!res) {
-      toast.error(
-        "Razorpay SDK failed to load. Check your Internet Connection."
-      )
+/**
+ * Purchase / enroll. Free courses (and the server's demo mode) enroll
+ * immediately; paid courses open Razorpay checkout.
+ */
+export async function buyCourse(courses, user, navigate, dispatch) {
+  const toastId = toast.loading("Preparing checkout...")
+  dispatch(setPaymentLoading(true))
+  try {
+    const { data } = await apiConnector("POST", COURSE_PAYMENT_API, { courses })
+    if (!data.success) throw new Error(data.message)
+
+    if (data.enrolled) {
+      toast.dismiss(toastId)
+      afterEnroll(dispatch, navigate, data.message || "You're enrolled!")
       return
     }
 
-    // Initiating the Order in Backend
-    const orderResponse = await apiConnector(
-      "POST",
-      COURSE_PAYMENT_API,
-      {
-        courses,
-      },
-      {
-        Authorization: `Bearer ${token}`,
-      }
-    )
+    const loaded = await loadScript("https://checkout.razorpay.com/v1/checkout.js")
+    if (!loaded) throw new Error("Payment SDK failed to load. Check your connection.")
 
-    if (!orderResponse.data.success) {
-      throw new Error(orderResponse.data.message)
-    }
-    console.log("PAYMENT RESPONSE FROM BACKEND............", orderResponse.data)
-
-    // Opening the Razorpay SDK
-    const options = {
-      key: process.env.REACT_APP_RAZORPAY_KEY,
-      currency: orderResponse.data.data.currency,
-      amount: `${orderResponse.data.data.amount}`,
-      order_id: orderResponse.data.data.id,
+    const order = data.data
+    const rzp = new window.Razorpay({
+      key: data.key || process.env.REACT_APP_RAZORPAY_KEY,
+      currency: order.currency,
+      amount: `${order.amount}`,
+      order_id: order.id,
       name: "SkillBridge",
-      description: "Thank you for Purchasing the Course.",
-      image: rzpLogo,
+      description: "Course purchase",
       prefill: {
-        name: `${user_details.firstName} ${user_details.lastName}`,
-        email: user_details.email,
+        name: `${user.firstName} ${user.lastName}`,
+        email: user.email,
       },
-      handler: function (response) {
-        sendPaymentSuccessEmail(response, orderResponse.data.data.amount, token)
-        verifyPayment({ ...response, courses }, token, navigate, dispatch)
+      theme: { color: "#7262F5" },
+      handler: (response) => {
+        sendPaymentSuccessEmail(response, order.amount)
+        verifyPayment({ ...response, courses }, navigate, dispatch)
       },
-    }
-    const paymentObject = new window.Razorpay(options)
-
-    paymentObject.open()
-    paymentObject.on("payment.failed", function (response) {
-      toast.error("Oops! Payment Failed.")
-      console.log(response.error)
+      modal: { ondismiss: () => dispatch(setPaymentLoading(false)) },
     })
+    rzp.on("payment.failed", () => {
+      toast.error("Payment failed. You have not been charged.")
+      dispatch(setPaymentLoading(false))
+    })
+    toast.dismiss(toastId)
+    rzp.open()
   } catch (error) {
-    console.log("PAYMENT API ERROR............", error)
-    toast.error("Could Not make Payment.")
+    toast.error(errorMessage(error, "Could not start checkout"), { id: toastId })
+    dispatch(setPaymentLoading(false))
   }
-  toast.dismiss(toastId)
 }
 
-// Verify the Payment
-async function verifyPayment(bodyData, token, navigate, dispatch) {
-  const toastId = toast.loading("Verifying Payment...")
-  dispatch(setPaymentLoading(true))
+async function verifyPayment(bodyData, navigate, dispatch) {
+  const toastId = toast.loading("Verifying payment...")
   try {
-    const response = await apiConnector("POST", COURSE_VERIFY_API, bodyData, {
-      Authorization: `Bearer ${token}`,
-    })
-
-    console.log("VERIFY PAYMENT RESPONSE FROM BACKEND............", response)
-
-    if (!response.data.success) {
-      throw new Error(response.data.message)
-    }
-
-    toast.success("Payment Successful. You are Added to the course ")
-    navigate("/dashboard/enrolled-courses")
-    dispatch(resetCart())
+    const { data } = await apiConnector("POST", COURSE_VERIFY_API, bodyData)
+    if (!data.success) throw new Error(data.message)
+    toast.dismiss(toastId)
+    afterEnroll(dispatch, navigate, "Payment successful. You're enrolled!")
   } catch (error) {
-    console.log("PAYMENT VERIFY ERROR............", error)
-    toast.error("Could Not Verify Payment.")
+    toast.error(errorMessage(error, "Could not verify payment"), { id: toastId })
+  } finally {
+    dispatch(setPaymentLoading(false))
   }
-  toast.dismiss(toastId)
-  dispatch(setPaymentLoading(false))
 }
 
-// Send the Payment Success Email
-async function sendPaymentSuccessEmail(response, amount, token) {
+async function sendPaymentSuccessEmail(response, amount) {
   try {
-    await apiConnector(
-      "POST",
-      SEND_PAYMENT_SUCCESS_EMAIL_API,
-      {
-        orderId: response.razorpay_order_id,
-        paymentId: response.razorpay_payment_id,
-        amount,
-      },
-      {
-        Authorization: `Bearer ${token}`,
-      }
-    )
+    await apiConnector("POST", SEND_PAYMENT_SUCCESS_EMAIL_API, {
+      orderId: response.razorpay_order_id,
+      paymentId: response.razorpay_payment_id,
+      amount,
+    })
   } catch (error) {
-    console.log("PAYMENT SUCCESS EMAIL ERROR............", error)
+    // best-effort
   }
 }

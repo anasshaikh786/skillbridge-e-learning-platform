@@ -1,108 +1,105 @@
 const Category = require("../models/Category")
+const Course = require("../models/Course")
 
-function getRandomInt(max) {
-  return Math.floor(Math.random() * max)
-}
+// Fields a course card needs - keeps catalog payloads small
+const CARD_FIELDS =
+  "courseName courseDescription thumbnail price instructor ratingAndReviews studentsEnroled category tag level createdAt"
+
+const cardQuery = (filter) =>
+  Course.find({ ...filter, status: "Published" })
+    .select(CARD_FIELDS)
+    .populate("instructor", "firstName lastName image")
+    .populate("ratingAndReviews", "rating")
+    .populate("category", "name")
+    .lean()
+
+exports.CARD_FIELDS = CARD_FIELDS
+exports.cardQuery = cardQuery
+
 exports.createCategory = async (req, res) => {
   try {
     const { name, description } = req.body
     if (!name) {
       return res
         .status(400)
-        .json({ success: false, message: "All fields are required" })
+        .json({ success: false, message: "Category name is required" })
     }
-    const CategorysDetails = await Category.create({
-      name: name,
-      description: description,
-    })
-    console.log(CategorysDetails)
-    return res.status(200).json({
-      success: true,
-      message: "Categorys Created Successfully",
-    })
+    const category = await Category.create({ name, description })
+    return res
+      .status(201)
+      .json({ success: true, data: category, message: "Category created" })
   } catch (error) {
-    return res.status(500).json({
-      success: true,
-      message: error.message,
-    })
+    return res.status(500).json({ success: false, message: error.message })
   }
 }
 
+// Every category plus how many *published* courses it has
 exports.showAllCategories = async (req, res) => {
   try {
-    const allCategorys = await Category.find()
-    res.status(200).json({
-      success: true,
-      data: allCategorys,
-    })
+    const [categories, counts] = await Promise.all([
+      Category.find().select("name description").lean(),
+      Course.aggregate([
+        { $match: { status: "Published", category: { $ne: null } } },
+        { $group: { _id: "$category", count: { $sum: 1 } } },
+      ]),
+    ])
+    const countMap = new Map(counts.map((c) => [c._id.toString(), c.count]))
+    const data = categories
+      .map((c) => ({ ...c, courseCount: countMap.get(c._id.toString()) || 0 }))
+      .sort((a, b) => b.courseCount - a.courseCount || a.name.localeCompare(b.name))
+
+    return res.status(200).json({ success: true, data })
   } catch (error) {
-    return res.status(500).json({
-      success: false,
-      message: error.message,
-    })
+    return res.status(500).json({ success: false, message: error.message })
   }
 }
 
+const popularity = (a, b) =>
+  (b.studentsEnroled?.length || 0) - (a.studentsEnroled?.length || 0)
+
+// Catalog page for one category. Never 404s on "no courses" - an empty
+// category is a valid state the UI renders as an empty state.
 exports.categoryPageDetails = async (req, res) => {
   try {
     const { categoryId } = req.body
-
-    // Get courses for the specified category
     const selectedCategory = await Category.findById(categoryId)
-      .populate({
-        path: "courses",
-        match: { status: "Published" },
-        populate: "ratingAndReviews",
-      })
-      .exec()
-
-    console.log("SELECTED COURSE", selectedCategory)
-    // Handle the case when the category is not found
+      .select("name description")
+      .lean()
     if (!selectedCategory) {
-      console.log("Category not found.")
       return res
         .status(404)
         .json({ success: false, message: "Category not found" })
     }
-    // Handle the case when there are no courses
-    if (selectedCategory.courses.length === 0) {
-      console.log("No courses found for the selected category.")
-      return res.status(404).json({
-        success: false,
-        message: "No courses found for the selected category.",
-      })
-    }
 
-    // Get courses for other categories
-    const categoriesExceptSelected = await Category.find({
-      _id: { $ne: categoryId },
+    const [selectedCourses, otherCourses] = await Promise.all([
+      cardQuery({ category: categoryId }),
+      cardQuery({ category: { $ne: categoryId } }),
+    ])
+
+    // Pick the other category with the most published courses
+    const byCategory = new Map()
+    otherCourses.forEach((course) => {
+      const key = course.category?._id?.toString()
+      if (!key) return
+      if (!byCategory.has(key))
+        byCategory.set(key, { ...course.category, courses: [] })
+      byCategory.get(key).courses.push(course)
     })
-    let differentCategory = await Category.findOne(
-      categoriesExceptSelected[getRandomInt(categoriesExceptSelected.length)]
-        ._id
-    )
-      .populate({
-        path: "courses",
-        match: { status: "Published" },
-      })
-      .exec()
-    console.log()
-    // Get top-selling courses across all categories
-    const allCategories = await Category.find()
-      .populate({
-        path: "courses",
-        match: { status: "Published" },
-      })
-      .exec()
-    const allCourses = allCategories.flatMap((category) => category.courses)
-    const mostSellingCourses = allCourses
-      .sort((a, b) => b.sold - a.sold)
-      .slice(0, 10)
+    const differentCategory =
+      [...byCategory.values()].sort((a, b) => b.courses.length - a.courses.length)[0] ||
+      null
 
-    res.status(200).json({
+    const mostSellingCourses = [...selectedCourses, ...otherCourses]
+      .sort(popularity)
+      .slice(0, 8)
+
+    return res.status(200).json({
       success: true,
       data: {
-        selectedCategory,
+        selectedCategory: {
+          ...selectedCategory,
+          courses: [...selectedCourses].sort(popularity),
+        },
         differentCategory,
         mostSellingCourses,
       },
@@ -110,7 +107,7 @@ exports.categoryPageDetails = async (req, res) => {
   } catch (error) {
     return res.status(500).json({
       success: false,
-      message: "Internal server error",
+      message: "Could not load catalog",
       error: error.message,
     })
   }

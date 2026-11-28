@@ -1,102 +1,97 @@
-import { useEffect, useState } from "react"
-import { useForm } from "react-hook-form"
+import { useState } from "react"
+import { FiArrowLeft, FiCheckCircle, FiCircle } from "react-icons/fi"
 import { useDispatch, useSelector } from "react-redux"
 import { useNavigate } from "react-router-dom"
 
 import { editCourseDetails } from "../../../../../services/operations/courseDetailsAPI"
 import { resetCourseState, setStep } from "../../../../../slices/courseSlice"
 import { COURSE_STATUS } from "../../../../../utils/constants"
-import IconBtn from "../../../../Common/IconBtn"
+import { cn, formatPrice, InlineSpinner } from "../../../../ui"
 
 export default function PublishCourse() {
-  const { register, handleSubmit, setValue, getValues } = useForm()
-
   const dispatch = useDispatch()
   const navigate = useNavigate()
-  const { token } = useSelector((state) => state.auth)
   const { course } = useSelector((state) => state.course)
-  const [loading, setLoading] = useState(false)
+  const [publish, setPublish] = useState(course?.status === COURSE_STATUS.PUBLISHED)
+  const [saving, setSaving] = useState(false)
 
-  useEffect(() => {
-    if (course?.status === COURSE_STATUS.PUBLISHED) {
-      setValue("public", true)
+  const lectures = course.courseContent.reduce((n, s) => n + s.subSection.length, 0)
+  const withNotes = course.courseContent.reduce(
+    (n, s) => n + s.subSection.filter((l) => l.notes?.trim()).length,
+    0
+  )
+
+  const checks = [
+    ["Title, description & thumbnail", Boolean(course.courseName && course.thumbnail)],
+    [`${course.courseContent.length} sections, ${lectures} lectures`, lectures > 0],
+    [`${withNotes}/${lectures} lectures have notes (better AI tutor answers)`, withNotes > 0],
+  ]
+
+  const finish = async () => {
+    const status = publish ? COURSE_STATUS.PUBLISHED : COURSE_STATUS.DRAFT
+    if (status !== course.status) {
+      const fd = new FormData()
+      fd.append("courseId", course._id)
+      fd.append("status", status)
+      setSaving(true)
+      const result = await editCourseDetails(fd)
+      setSaving(false)
+      if (!result) return
     }
-  }, [course?.status, setValue])
-
-  const goBack = () => {
-    dispatch(setStep(2))
-  }
-
-  const goToCourses = () => {
     dispatch(resetCourseState())
     navigate("/dashboard/my-courses")
   }
 
-  const handleCoursePublish = async () => {
-    // check if form has been updated or not
-    if (
-      (course?.status === COURSE_STATUS.PUBLISHED &&
-        getValues("public") === true) ||
-      (course?.status === COURSE_STATUS.DRAFT && getValues("public") === false)
-    ) {
-      // form has not been updated
-      // no need to make api call
-      goToCourses()
-      return
-    }
-    const formData = new FormData()
-    formData.append("courseId", course._id)
-    const courseStatus = getValues("public")
-      ? COURSE_STATUS.PUBLISHED
-      : COURSE_STATUS.DRAFT
-    formData.append("status", courseStatus)
-    setLoading(true)
-    const result = await editCourseDetails(formData, token)
-    if (result) {
-      goToCourses()
-    }
-    setLoading(false)
-  }
-
-  const onSubmit = () => {
-    // console.log(data)
-    handleCoursePublish()
-  }
-
   return (
-    <div className="rounded-md border-[1px] border-richblack-700 bg-richblack-800 p-6">
-      <p className="text-2xl font-semibold text-richblack-5">
-        Publish Settings
-      </p>
-      <form onSubmit={handleSubmit(onSubmit)}>
-        {/* Checkbox */}
-        <div className="my-6 mb-8">
-          <label htmlFor="public" className="inline-flex items-center text-lg">
-            <input
-              type="checkbox"
-              id="public"
-              {...register("public")}
-              className="border-gray-300 h-4 w-4 rounded bg-richblack-500 text-richblack-400 focus:ring-2 focus:ring-richblack-5"
-            />
-            <span className="ml-2 text-richblack-400">
-              Make this course as public
-            </span>
-          </label>
+    <div className="space-y-6">
+      <div className="card overflow-hidden">
+        <div className="flex flex-col gap-5 p-6 sm:flex-row">
+          <img src={course.thumbnail} alt="" className="aspect-video w-full rounded-xl object-cover sm:w-56" />
+          <div>
+            <h3 className="text-lg font-semibold">{course.courseName}</h3>
+            <p className="mt-1 text-sm text-ink-400">
+              {course.category?.name} · {course.level} · {formatPrice(course.price)}
+            </p>
+            <ul className="mt-4 space-y-2">
+              {checks.map(([label, ok]) => (
+                <li key={label} className="flex items-center gap-2 text-sm">
+                  {ok ? <FiCheckCircle className="text-mint-400" /> : <FiCircle className="text-ink-500" />}
+                  <span className={ok ? "text-ink-100" : "text-ink-400"}>{label}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
         </div>
+      </div>
 
-        {/* Next Prev Button */}
-        <div className="ml-auto flex max-w-max items-center gap-x-4">
+      <div className="grid gap-3 sm:grid-cols-2">
+        {[
+          [false, "Save as draft", "Only you can see it. Publish whenever you're ready."],
+          [true, "Publish now", "Visible in the catalog and open for enrollment."],
+        ].map(([value, title, text]) => (
           <button
-            disabled={loading}
+            key={title}
             type="button"
-            onClick={goBack}
-            className="flex cursor-pointer items-center gap-x-2 rounded-md bg-richblack-300 py-[8px] px-[20px] font-semibold text-richblack-900"
+            onClick={() => setPublish(value)}
+            className={cn(
+              "rounded-2xl border p-5 text-left transition",
+              publish === value ? "border-brand-400 bg-brand-500/10 shadow-glow" : "border-ink-700 bg-ink-850 hover:border-ink-500"
+            )}
           >
-            Back
+            <p className="font-semibold text-white">{title}</p>
+            <p className="mt-1 text-sm text-ink-400">{text}</p>
           </button>
-          <IconBtn disabled={loading} text="Save Changes" />
-        </div>
-      </form>
+        ))}
+      </div>
+
+      <div className="flex justify-between gap-3">
+        <button onClick={() => dispatch(setStep(2))} className="btn-secondary">
+          <FiArrowLeft /> Back
+        </button>
+        <button onClick={finish} disabled={saving} className="btn-primary">
+          {saving ? <InlineSpinner /> : publish ? "Publish course" : "Save draft"}
+        </button>
+      </div>
     </div>
   )
 }

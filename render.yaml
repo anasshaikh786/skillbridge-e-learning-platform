@@ -6,15 +6,20 @@ services:
     plan: free
     buildCommand: npm install
     startCommand: npm start
-    healthCheckPath: /
+    healthCheckPath: /api/v1/health
     autoDeployTrigger: commit
     envVars:
       - key: NODE_ENV
         value: production
+      - key: NODE_VERSION
+        value: "20"
       - key: MONGODB_URL
         sync: false
       - key: JWT_SECRET
         generateValue: true
+      - key: CLIENT_URL
+        value: https://skillbridge-e-learning-platform-8wj.vercel.app
+      # Media
       - key: CLOUD_NAME
         sync: false
       - key: API_KEY
@@ -23,19 +28,25 @@ services:
         sync: false
       - key: FOLDER_NAME
         value: skillbridge
-      - key: CLIENT_URL
-        value: https://skillbridge-e-learning-platform-8wj.vercel.app
-      - key: MAIL_HOST
-        value: smtp.gmail.com
-      - key: MAIL_PORT
-        value: 587
-      - key: MAIL_SECURE
-        value: false
-      - key: MAIL_USER
+      # Email: Render's free tier blocks SMTP ports, so use Brevo's HTTPS API
+      - key: BREVO_API_KEY
         sync: false
-      - key: MAIL_PASS
+      - key: MAIL_FROM
         sync: false
+      - key: MAIL_FROM_NAME
+        value: SkillBridge
+      # AI (Claude) + optional dense embeddings for RAG
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: AI_MODEL
+        value: claude-opus-5-5
+      - key: VOYAGE_API_KEY
+        sync: false
+      # Payments
       - key: RAZORPAY_KEY
         sync: false
       - key: RAZORPAY_SECRET
+        sync: false
+      # Set to "demo" to let anyone enroll without paying (portfolio demos only)
+      - key: PAYMENT_MODE
         sync: false

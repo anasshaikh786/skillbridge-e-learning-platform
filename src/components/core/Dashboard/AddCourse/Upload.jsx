@@ -1,121 +1,95 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useState } from "react"
 import { useDropzone } from "react-dropzone"
-import { FiUploadCloud } from "react-icons/fi"
+import { FiUploadCloud, FiX } from "react-icons/fi"
 
-import "video-react/dist/video-react.css"
-import { Player } from "video-react"
+import { cn } from "../../../ui"
 
-export default function Upload({
-  name,
-  label,
-  register,
-  setValue,
-  errors,
-  video = false,
-  viewData = null,
-  editData = null,
-}) {
-  const [selectedFile, setSelectedFile] = useState(null)
-  const [previewSource, setPreviewSource] = useState(
-    viewData ? viewData : editData ? editData : ""
-  )
-  const inputRef = useRef(null)
+const MAX_IMAGE_MB = 5
+const MAX_VIDEO_MB = 200
 
-  const onDrop = (acceptedFiles) => {
-    const file = acceptedFiles[0]
-    if (file) {
-      previewFile(file)
-      setSelectedFile(file)
+/**
+ * Controlled drag-and-drop uploader.
+ * value: File | null (new file)    existingUrl: currently saved media URL
+ */
+export default function Upload({ label, video = false, value, onChange, existingUrl, error, disabled }) {
+  const [preview, setPreview] = useState(existingUrl || "")
+  const [localError, setLocalError] = useState("")
+
+  useEffect(() => {
+    if (!value) {
+      setPreview(existingUrl || "")
+      return
     }
-  }
+    const url = URL.createObjectURL(value)
+    setPreview(url)
+    return () => URL.revokeObjectURL(url)
+  }, [value, existingUrl])
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
-    accept: !video
-      ? { "image/*": [".jpeg", ".jpg", ".png"] }
-      : { "video/*": [".mp4"] },
-    onDrop,
+    accept: video
+      ? { "video/*": [".mp4", ".webm", ".mov"] }
+      : { "image/*": [".jpeg", ".jpg", ".png", ".webp"] },
+    multiple: false,
+    disabled,
+    onDrop: (accepted, rejected) => {
+      setLocalError("")
+      if (rejected.length) return setLocalError(`Please choose a ${video ? "video" : "JPG/PNG/WebP image"} file`)
+      const file = accepted[0]
+      if (!file) return
+      const limit = video ? MAX_VIDEO_MB : MAX_IMAGE_MB
+      if (file.size > limit * 1024 * 1024) return setLocalError(`File must be under ${limit} MB`)
+      onChange(file)
+    },
   })
 
-  const previewFile = (file) => {
-    // console.log(file)
-    const reader = new FileReader()
-    reader.readAsDataURL(file)
-    reader.onloadend = () => {
-      setPreviewSource(reader.result)
-    }
-  }
-
-  useEffect(() => {
-    register(name, { required: true })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [register])
-
-  useEffect(() => {
-    setValue(name, selectedFile)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedFile, setValue])
-
   return (
-    <div className="flex flex-col space-y-2">
-      <label className="text-sm text-richblack-5" htmlFor={name}>
-        {label} {!viewData && <sup className="text-pink-200">*</sup>}
-      </label>
-      <div
-        className={`${
-          isDragActive ? "bg-richblack-600" : "bg-richblack-700"
-        } flex min-h-[250px] cursor-pointer items-center justify-center rounded-md border-2 border-dotted border-richblack-500`}
-      >
-        {previewSource ? (
-          <div className="flex w-full flex-col p-6">
-            {!video ? (
-              <img
-                src={previewSource}
-                alt="Preview"
-                className="h-full w-full rounded-md object-cover"
-              />
-            ) : (
-              <Player aspectRatio="16:9" playsInline src={previewSource} />
-            )}
-            {!viewData && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPreviewSource("")
-                  setSelectedFile(null)
-                  setValue(name, null)
-                }}
-                className="mt-3 text-richblack-400 underline"
-              >
-                Cancel
-              </button>
-            )}
-          </div>
-        ) : (
-          <div
-            className="flex w-full flex-col items-center p-6"
-            {...getRootProps()}
-          >
-            <input {...getInputProps()} ref={inputRef} />
-            <div className="grid aspect-square w-14 place-items-center rounded-full bg-pure-greys-800">
-              <FiUploadCloud className="text-2xl text-yellow-50" />
+    <div>
+      {label && <p className="label">{label}</p>}
+      {preview ? (
+        <div className="relative overflow-hidden rounded-2xl border border-ink-600 bg-ink-900">
+          {video ? (
+            <video src={preview} controls className="aspect-video w-full bg-black" />
+          ) : (
+            <img src={preview} alt="" className="aspect-video w-full object-cover" />
+          )}
+          {!disabled && (
+            <div className="flex items-center justify-between gap-2 border-t border-ink-700 px-3 py-2">
+              <span className="truncate text-xs text-ink-400">{value ? value.name : "Current file"}</span>
+              <div className="flex gap-2">
+                <span {...getRootProps()} className="btn-ghost btn-sm cursor-pointer">
+                  <input {...getInputProps()} />
+                  Replace
+                </span>
+                {value && (
+                  <button type="button" onClick={() => onChange(null)} className="btn-ghost btn-sm" aria-label="Remove">
+                    <FiX />
+                  </button>
+                )}
+              </div>
             </div>
-            <p className="mt-2 max-w-[200px] text-center text-sm text-richblack-200">
-              Drag and drop an {!video ? "image" : "video"}, or click to{" "}
-              <span className="font-semibold text-yellow-50">Browse</span> a
-              file
-            </p>
-            <ul className="mt-10 flex list-disc justify-between space-x-12 text-center  text-xs text-richblack-200">
-              <li>Aspect ratio 16:9</li>
-              <li>Recommended size 1024x576</li>
-            </ul>
-          </div>
-        )}
-      </div>
-      {errors[name] && (
-        <span className="ml-2 text-xs tracking-wide text-pink-200">
-          {label} is required
-        </span>
+          )}
+        </div>
+      ) : (
+        <div
+          {...getRootProps()}
+          className={cn(
+            "flex aspect-video cursor-pointer flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed bg-ink-900/60 p-6 text-center transition",
+            isDragActive ? "border-brand-400 bg-brand-500/10" : error || localError ? "border-rose-500/60" : "border-ink-600 hover:border-ink-400"
+          )}
+        >
+          <input {...getInputProps()} />
+          <span className="grid h-12 w-12 place-items-center rounded-full bg-brand-500/15 text-xl text-brand-300">
+            <FiUploadCloud />
+          </span>
+          <p className="text-sm text-ink-200">
+            Drag & drop a {video ? "video" : "thumbnail"}, or <span className="font-semibold text-brand-300">browse</span>
+          </p>
+          <p className="text-xs text-ink-500">
+            {video ? `MP4/WebM up to ${MAX_VIDEO_MB} MB` : `16:9 recommended (1280×720) · up to ${MAX_IMAGE_MB} MB`}
+          </p>
+        </div>
       )}
+      {(localError || error) && <p className="field-error">{localError || error}</p>}
     </div>
   )
 }

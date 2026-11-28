@@ -1,14 +1,17 @@
 import { useEffect } from "react"
-import "./App.css"
-// Redux
 import { useDispatch, useSelector } from "react-redux"
-// React Router
-import { Route, Routes, useNavigate } from "react-router-dom"
+import { Navigate, Route, Routes, useLocation } from "react-router-dom"
 
-// Components
+import "./App.css"
+
 import Navbar from "./components/Common/Navbar"
-import OpenRoute from "./components/core/Auth/OpenRoute"
-import PrivateRoute from "./components/core/Auth/PrivateRoute"
+import AdvisorWidget from "./components/core/AI/AdvisorWidget"
+import {
+  homeFor,
+  OpenRoute,
+  PrivateRoute,
+  RoleRoute,
+} from "./components/core/Auth/RouteGuards"
 import AddCourse from "./components/core/Dashboard/AddCourse"
 import Cart from "./components/core/Dashboard/Cart"
 import EditCourse from "./components/core/Dashboard/EditCourse"
@@ -17,6 +20,7 @@ import Instructor from "./components/core/Dashboard/Instructor"
 import MyCourses from "./components/core/Dashboard/MyCourses"
 import MyProfile from "./components/core/Dashboard/MyProfile"
 import Settings from "./components/core/Dashboard/Settings"
+import Wishlist from "./components/core/Dashboard/Wishlist"
 import VideoDetails from "./components/core/ViewCourse/VideoDetails"
 import About from "./pages/About"
 import Catalog from "./pages/Catalog"
@@ -25,7 +29,6 @@ import CourseDetails from "./pages/CourseDetails"
 import Dashboard from "./pages/Dashboard"
 import Error from "./pages/Error"
 import ForgotPassword from "./pages/ForgotPassword"
-// Pages
 import Home from "./pages/Home"
 import Login from "./pages/Login"
 import Signup from "./pages/Signup"
@@ -34,130 +37,77 @@ import VerifyEmail from "./pages/VerifyEmail"
 import ViewCourse from "./pages/ViewCourse"
 import { getUserDetails } from "./services/operations/profileAPI"
 import { ACCOUNT_TYPE } from "./utils/constants"
-import { getStoredJSON } from "./utils/localStorage"
 
-function App() {
-  const dispatch = useDispatch()
-  const navigate = useNavigate()
-  const { user } = useSelector((state) => state.profile)
+const { STUDENT, INSTRUCTOR } = ACCOUNT_TYPE
 
+function ScrollToTop() {
+  const { pathname } = useLocation()
   useEffect(() => {
-    if (localStorage.getItem("token")) {
-      const token = getStoredJSON("token", null)
-      dispatch(getUserDetails(token, navigate))
-    }
+    window.scrollTo(0, 0)
+  }, [pathname])
+  return null
+}
+
+function DashboardHome() {
+  const { user } = useSelector((state) => state.profile)
+  return <Navigate to={homeFor(user)} replace />
+}
+
+export default function App() {
+  const dispatch = useDispatch()
+  const { token } = useSelector((state) => state.auth)
+  const location = useLocation()
+  const inPlayer = location.pathname.startsWith("/view-course")
+
+  // Refresh the cached profile once per session
+  useEffect(() => {
+    if (token) dispatch(getUserDetails())
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  const student = (el) => <RoleRoute role={STUDENT}>{el}</RoleRoute>
+  const instructor = (el) => <RoleRoute role={INSTRUCTOR}>{el}</RoleRoute>
+
   return (
-    <div className="flex min-h-screen w-screen flex-col bg-richblack-900 font-inter">
-      <Navbar />
-      <Routes>
-        <Route path="/" element={<Home />} />
-        <Route path="/about" element={<About />} />
-        <Route path="/contact" element={<Contact />} />
-        <Route path="courses/:courseId" element={<CourseDetails />} />
-        <Route path="catalog/:catalogName" element={<Catalog />} />
-        {/* Open Route - for Only Non Logged in User */}
-        <Route
-          path="login"
-          element={
-            <OpenRoute>
-              <Login />
-            </OpenRoute>
-          }
-        />
-        <Route
-          path="forgot-password"
-          element={
-            <OpenRoute>
-              <ForgotPassword />
-            </OpenRoute>
-          }
-        />
-        <Route
-          path="update-password/:id"
-          element={
-            <OpenRoute>
-              <UpdatePassword />
-            </OpenRoute>
-          }
-        />
-        <Route
-          path="signup"
-          element={
-            <OpenRoute>
-              <Signup />
-            </OpenRoute>
-          }
-        />
-        <Route
-          path="verify-email"
-          element={
-            <OpenRoute>
-              <VerifyEmail />
-            </OpenRoute>
-          }
-        />
-        {/* Private Route - for Only Logged in User */}
-        <Route
-          element={
-            <PrivateRoute>
-              <Dashboard />
-            </PrivateRoute>
-          }
-        >
-          {/* Route for all users */}
-          <Route path="dashboard/my-profile" element={<MyProfile />} />
-          <Route path="dashboard/Settings" element={<Settings />} />
-          {/* Route only for Instructors */}
-          {user?.accountType === ACCOUNT_TYPE.INSTRUCTOR && (
-            <>
-              <Route path="dashboard/instructor" element={<Instructor />} />
-              <Route path="dashboard/my-courses" element={<MyCourses />} />
-              <Route path="dashboard/add-course" element={<AddCourse />} />
-              <Route
-                path="dashboard/edit-course/:courseId"
-                element={<EditCourse />}
-              />
-            </>
-          )}
-          {/* Route only for Students */}
-          {user?.accountType === ACCOUNT_TYPE.STUDENT && (
-            <>
-              <Route
-                path="dashboard/enrolled-courses"
-                element={<EnrolledCourses />}
-              />
-              <Route path="/dashboard/cart" element={<Cart />} />
-            </>
-          )}
-          <Route path="dashboard/settings" element={<Settings />} />
-        </Route>
+    <div className="flex min-h-screen flex-col">
+      <ScrollToTop />
+      {!inPlayer && <Navbar />}
+      <main className="flex-1">
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/about" element={<About />} />
+          <Route path="/contact" element={<Contact />} />
+          <Route path="/catalog" element={<Catalog />} />
+          <Route path="/catalog/:catalogName" element={<Catalog />} />
+          <Route path="/courses/:courseId" element={<CourseDetails />} />
 
-        {/* For the watching course lectures */}
-        <Route
-          element={
-            <PrivateRoute>
-              <ViewCourse />
-            </PrivateRoute>
-          }
-        >
-          {user?.accountType === ACCOUNT_TYPE.STUDENT && (
-            <>
-              <Route
-                path="view-course/:courseId/section/:sectionId/sub-section/:subSectionId"
-                element={<VideoDetails />}
-              />
-            </>
-          )}
-        </Route>
+          <Route path="/login" element={<OpenRoute><Login /></OpenRoute>} />
+          <Route path="/signup" element={<OpenRoute><Signup /></OpenRoute>} />
+          <Route path="/verify-email" element={<OpenRoute><VerifyEmail /></OpenRoute>} />
+          <Route path="/forgot-password" element={<OpenRoute><ForgotPassword /></OpenRoute>} />
+          <Route path="/update-password/:id" element={<OpenRoute><UpdatePassword /></OpenRoute>} />
 
-        {/* 404 Page */}
-        <Route path="*" element={<Error />} />
-      </Routes>
+          <Route path="/dashboard" element={<PrivateRoute><Dashboard /></PrivateRoute>}>
+            <Route index element={<DashboardHome />} />
+            <Route path="my-profile" element={<MyProfile />} />
+            <Route path="settings" element={<Settings />} />
+            <Route path="enrolled-courses" element={student(<EnrolledCourses />)} />
+            <Route path="cart" element={student(<Cart />)} />
+            <Route path="wishlist" element={student(<Wishlist />)} />
+            <Route path="instructor" element={instructor(<Instructor />)} />
+            <Route path="my-courses" element={instructor(<MyCourses />)} />
+            <Route path="add-course" element={instructor(<AddCourse />)} />
+            <Route path="edit-course/:courseId" element={instructor(<EditCourse />)} />
+          </Route>
+
+          <Route path="/view-course/:courseId" element={<PrivateRoute><ViewCourse /></PrivateRoute>}>
+            <Route path="section/:sectionId/sub-section/:subSectionId" element={<VideoDetails />} />
+          </Route>
+
+          <Route path="*" element={<Error />} />
+        </Routes>
+      </main>
+      {!inPlayer && <AdvisorWidget />}
     </div>
   )
 }
-
-export default App

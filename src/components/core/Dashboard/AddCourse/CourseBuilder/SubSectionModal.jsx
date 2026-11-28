@@ -1,210 +1,134 @@
-import { useEffect, useState } from "react"
-import { useForm } from "react-hook-form"
-import { toast } from "react-hot-toast"
-import { RxCross2 } from "react-icons/rx"
-import { useDispatch, useSelector } from "react-redux"
+import { useState } from "react"
+import { HiSparkles } from "react-icons/hi2"
+import { useDispatch } from "react-redux"
 
-import {
-  createSubSection,
-  updateSubSection,
-} from "../../../../../services/operations/courseDetailsAPI"
+import { createSubSection, updateSubSection } from "../../../../../services/operations/courseDetailsAPI"
 import { setCourse } from "../../../../../slices/courseSlice"
-import IconBtn from "../../../../Common/IconBtn"
+import { cn, InlineSpinner, Modal } from "../../../../ui"
 import Upload from "../Upload"
 
-export default function SubSectionModal({
-  modalData,
-  setModalData,
-  add = false,
-  view = false,
-  edit = false,
-}) {
-  const {
-    register,
-    handleSubmit,
-    setValue,
-    formState: { errors },
-    getValues,
-  } = useForm()
-
-  // console.log("view", view)
-  // console.log("edit", edit)
-  // console.log("add", add)
-
+/**
+ * mode: "add" | "edit" | "view"
+ * data: { sectionId } for add; the lecture (+ sectionId) for edit/view
+ */
+export default function SubSectionModal({ mode, data, onClose, defaultTitle = "" }) {
   const dispatch = useDispatch()
-  const [loading, setLoading] = useState(false)
-  const { token } = useSelector((state) => state.auth)
-  const { course } = useSelector((state) => state.course)
+  const view = mode === "view"
+  const [form, setForm] = useState({
+    title: data.title || defaultTitle,
+    description: data.description || "",
+    notes: data.notes || "",
+  })
+  const [video, setVideo] = useState(null)
+  const [errors, setErrors] = useState({})
+  const [saving, setSaving] = useState(false)
 
-  useEffect(() => {
-    if (view || edit) {
-      // console.log("modalData", modalData)
-      setValue("lectureTitle", modalData.title)
-      setValue("lectureDesc", modalData.description)
-      setValue("lectureVideo", modalData.videoUrl)
-    }
-  }, [
-    edit,
-    modalData.description,
-    modalData.title,
-    modalData.videoUrl,
-    setValue,
-    view,
-  ])
-
-  // detect whether form is updated or not
-  const isFormUpdated = () => {
-    const currentValues = getValues()
-    // console.log("changes after editing form values:", currentValues)
-    if (
-      currentValues.lectureTitle !== modalData.title ||
-      currentValues.lectureDesc !== modalData.description ||
-      currentValues.lectureVideo !== modalData.videoUrl
-    ) {
-      return true
-    }
-    return false
+  const set = (k, v) => {
+    setErrors((e) => ({ ...e, [k]: undefined }))
+    setForm((f) => ({ ...f, [k]: v }))
   }
 
-  // handle the editing of subsection
-  const handleEditSubsection = async () => {
-    const currentValues = getValues()
-    // console.log("changes after editing form values:", currentValues)
-    const formData = new FormData()
-    // console.log("Values After Editing form values:", currentValues)
-    formData.append("sectionId", modalData.sectionId)
-    formData.append("subSectionId", modalData._id)
-    if (currentValues.lectureTitle !== modalData.title) {
-      formData.append("title", currentValues.lectureTitle)
-    }
-    if (currentValues.lectureDesc !== modalData.description) {
-      formData.append("description", currentValues.lectureDesc)
-    }
-    if (currentValues.lectureVideo !== modalData.videoUrl) {
-      formData.append("video", currentValues.lectureVideo)
-    }
-    setLoading(true)
-    const result = await updateSubSection(formData, token)
-    if (result) {
-      // console.log("result", result)
-      // update the structure of course
-      const updatedCourseContent = course.courseContent.map((section) =>
-        section._id === modalData.sectionId ? result : section
-      )
-      const updatedCourse = { ...course, courseContent: updatedCourseContent }
-      dispatch(setCourse(updatedCourse))
-    }
-    setModalData(null)
-    setLoading(false)
-  }
+  const submit = async (e) => {
+    e.preventDefault()
+    const er = {}
+    if (!form.title.trim()) er.title = "Required"
+    if (!form.description.trim()) er.description = "Required"
+    if (mode === "add" && !video) er.video = "Upload the lecture video"
+    setErrors(er)
+    if (Object.keys(er).length) return
 
-  const onSubmit = async (data) => {
-    // console.log(data)
-    if (view) return
-
-    if (edit) {
-      if (!isFormUpdated()) {
-        toast.error("No changes made to the form")
-      } else {
-        handleEditSubsection()
+    const fd = new FormData()
+    fd.append("sectionId", data.sectionId)
+    let result
+    setSaving(true)
+    if (mode === "add") {
+      fd.append("title", form.title)
+      fd.append("description", form.description)
+      fd.append("notes", form.notes)
+      fd.append("video", video)
+      result = await createSubSection(fd)
+    } else {
+      fd.append("subSectionId", data._id)
+      let changed = Boolean(video)
+      ;["title", "description", "notes"].forEach((k) => {
+        if (form[k] !== (data[k] || "")) {
+          fd.append(k, form[k])
+          changed = true
+        }
+      })
+      if (video) fd.append("video", video)
+      if (!changed) {
+        setSaving(false)
+        return onClose()
       }
-      return
+      result = await updateSubSection(fd)
     }
-
-    const formData = new FormData()
-    formData.append("sectionId", modalData)
-    formData.append("title", data.lectureTitle)
-    formData.append("description", data.lectureDesc)
-    formData.append("video", data.lectureVideo)
-    setLoading(true)
-    const result = await createSubSection(formData, token)
+    setSaving(false)
     if (result) {
-      // update the structure of course
-      const updatedCourseContent = course.courseContent.map((section) =>
-        section._id === modalData ? result : section
-      )
-      const updatedCourse = { ...course, courseContent: updatedCourseContent }
-      dispatch(setCourse(updatedCourse))
+      dispatch(setCourse(result))
+      onClose()
     }
-    setModalData(null)
-    setLoading(false)
   }
 
   return (
-    <div className="fixed inset-0 z-[1000] !mt-0 grid h-screen w-screen place-items-center overflow-auto bg-white bg-opacity-10 backdrop-blur-sm">
-      <div className="my-10 w-11/12 max-w-[700px] rounded-lg border border-richblack-400 bg-richblack-800">
-        {/* Modal Header */}
-        <div className="flex items-center justify-between rounded-t-lg bg-richblack-700 p-5">
-          <p className="text-xl font-semibold text-richblack-5">
-            {view && "Viewing"} {add && "Adding"} {edit && "Editing"} Lecture
-          </p>
-          <button onClick={() => (!loading ? setModalData(null) : {})}>
-            <RxCross2 className="text-2xl text-richblack-5" />
-          </button>
-        </div>
-        {/* Modal Form */}
-        <form
-          onSubmit={handleSubmit(onSubmit)}
-          className="space-y-8 px-8 py-10"
-        >
-          {/* Lecture Video Upload */}
-          <Upload
-            name="lectureVideo"
-            label="Lecture Video"
-            register={register}
-            setValue={setValue}
-            errors={errors}
-            video={true}
-            viewData={view ? modalData.videoUrl : null}
-            editData={edit ? modalData.videoUrl : null}
+    <Modal
+      open
+      onClose={saving ? undefined : onClose}
+      size="max-w-2xl"
+      title={mode === "add" ? "Add lecture" : mode === "edit" ? "Edit lecture" : "Lecture"}
+    >
+      <form onSubmit={submit} className="space-y-4">
+        <Upload video value={video} onChange={setVideo} existingUrl={data.videoUrl} error={errors.video} disabled={view} />
+        <div>
+          <label className="label" htmlFor="lec-title">Title</label>
+          <input
+            id="lec-title"
+            disabled={view}
+            value={form.title}
+            onChange={(e) => set("title", e.target.value)}
+            className={cn("input", errors.title && "input-error")}
           />
-          {/* Lecture Title */}
-          <div className="flex flex-col space-y-2">
-            <label className="text-sm text-richblack-5" htmlFor="lectureTitle">
-              Lecture Title {!view && <sup className="text-pink-200">*</sup>}
-            </label>
-            <input
-              disabled={view || loading}
-              id="lectureTitle"
-              placeholder="Enter Lecture Title"
-              {...register("lectureTitle", { required: true })}
-              className="form-style w-full"
-            />
-            {errors.lectureTitle && (
-              <span className="ml-2 text-xs tracking-wide text-pink-200">
-                Lecture title is required
-              </span>
-            )}
+          {errors.title && <p className="field-error">{errors.title}</p>}
+        </div>
+        <div>
+          <label className="label" htmlFor="lec-desc">Short description</label>
+          <textarea
+            id="lec-desc"
+            rows={2}
+            disabled={view}
+            value={form.description}
+            onChange={(e) => set("description", e.target.value)}
+            className={cn("input", errors.description && "input-error")}
+          />
+          {errors.description && <p className="field-error">{errors.description}</p>}
+        </div>
+        <div>
+          <label className="label flex items-center gap-2" htmlFor="lec-notes">
+            Lecture notes / transcript
+            <span className="chip border-brand-500/30 bg-brand-500/10 text-[10px] text-brand-200">
+              <HiSparkles /> powers the AI tutor
+            </span>
+          </label>
+          <textarea
+            id="lec-notes"
+            rows={7}
+            disabled={view}
+            value={form.notes}
+            onChange={(e) => set("notes", e.target.value)}
+            placeholder="Key explanations, code snippets, definitions… (Markdown). The richer the notes, the better the AI tutor and quizzes."
+            className="input font-mono text-sm"
+          />
+          <p className="mt-1 text-xs text-ink-500">Shown to enrolled students under the video.</p>
+        </div>
+        {!view && (
+          <div className="flex justify-end gap-3 pt-2">
+            <button type="button" onClick={onClose} disabled={saving} className="btn-secondary">Cancel</button>
+            <button type="submit" disabled={saving} className="btn-primary">
+              {saving ? <><InlineSpinner /> {mode === "add" ? "Uploading…" : "Saving…"}</> : mode === "add" ? "Add lecture" : "Save changes"}
+            </button>
           </div>
-          {/* Lecture Description */}
-          <div className="flex flex-col space-y-2">
-            <label className="text-sm text-richblack-5" htmlFor="lectureDesc">
-              Lecture Description{" "}
-              {!view && <sup className="text-pink-200">*</sup>}
-            </label>
-            <textarea
-              disabled={view || loading}
-              id="lectureDesc"
-              placeholder="Enter Lecture Description"
-              {...register("lectureDesc", { required: true })}
-              className="form-style resize-x-none min-h-[130px] w-full"
-            />
-            {errors.lectureDesc && (
-              <span className="ml-2 text-xs tracking-wide text-pink-200">
-                Lecture Description is required
-              </span>
-            )}
-          </div>
-          {!view && (
-            <div className="flex justify-end">
-              <IconBtn
-                disabled={loading}
-                text={loading ? "Loading.." : edit ? "Save Changes" : "Save"}
-              />
-            </div>
-          )}
-        </form>
-      </div>
-    </div>
+        )}
+      </form>
+    </Modal>
   )
 }

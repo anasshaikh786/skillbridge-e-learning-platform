@@ -1,122 +1,72 @@
-import { RiEditBoxLine } from "react-icons/ri"
+import { FiEdit2 } from "react-icons/fi"
 import { useSelector } from "react-redux"
-import { useNavigate } from "react-router-dom"
+import { Link } from "react-router-dom"
 
 import { formattedDate } from "../../../utils/dateFormatter"
-import IconBtn from "../../Common/IconBtn"
+import { PageHeader } from "../../ui"
+
+function Field({ label, value }) {
+  return (
+    <div>
+      <p className="text-xs uppercase tracking-wider text-ink-400">{label}</p>
+      <p className="mt-1 text-sm text-white">{value || <span className="text-ink-500">Not added</span>}</p>
+    </div>
+  )
+}
 
 export default function MyProfile() {
   const { user } = useSelector((state) => state.profile)
-  const navigate = useNavigate()
+  const details = user?.additionalDetails || {}
+  const edit = (
+    <Link to="/dashboard/settings" className="btn-secondary btn-sm">
+      <FiEdit2 /> Edit
+    </Link>
+  )
 
   return (
-    <>
-      <h1 className="mb-14 text-3xl font-medium text-richblack-5">
-        My Profile
-      </h1>
-      <div className="flex items-center justify-between rounded-md border-[1px] border-richblack-700 bg-richblack-800 p-8 px-12">
-        <div className="flex items-center gap-x-4">
+    <div className="space-y-6">
+      <PageHeader title="My profile" subtitle="How you appear on SkillBridge." />
+
+      <div className="card relative overflow-hidden p-6">
+        <div className="absolute inset-x-0 top-0 h-24 bg-gradient-to-r from-brand-600/40 to-aqua-600/30" />
+        <div className="relative flex flex-col gap-4 pt-10 sm:flex-row sm:items-end">
           <img
             src={user?.image}
-            alt={`profile-${user?.firstName}`}
-            className="aspect-square w-[78px] rounded-full object-cover"
+            alt=""
+            className="h-24 w-24 rounded-2xl border-4 border-ink-850 object-cover"
           />
-          <div className="space-y-1">
-            <p className="text-lg font-semibold text-richblack-5">
-              {user?.firstName + " " + user?.lastName}
-            </p>
-            <p className="text-sm text-richblack-300">{user?.email}</p>
+          <div className="flex-1">
+            <h2 className="text-xl font-bold">
+              {user?.firstName} {user?.lastName}
+            </h2>
+            <p className="text-sm text-ink-300">{user?.email}</p>
           </div>
+          {edit}
         </div>
-        <IconBtn
-          text="Edit"
-          onclick={() => {
-            navigate("/dashboard/settings")
-          }}
-        >
-          <RiEditBoxLine />
-        </IconBtn>
       </div>
-      <div className="my-10 flex flex-col gap-y-10 rounded-md border-[1px] border-richblack-700 bg-richblack-800 p-8 px-12">
-        <div className="flex w-full items-center justify-between">
-          <p className="text-lg font-semibold text-richblack-5">About</p>
-          <IconBtn
-            text="Edit"
-            onclick={() => {
-              navigate("/dashboard/settings")
-            }}
-          >
-            <RiEditBoxLine />
-          </IconBtn>
+
+      <div className="card p-6">
+        <div className="mb-3 flex items-center justify-between">
+          <h3 className="font-semibold">About</h3>
         </div>
-        <p
-          className={`${
-            user?.additionalDetails?.about
-              ? "text-richblack-5"
-              : "text-richblack-400"
-          } text-sm font-medium`}
-        >
-          {user?.additionalDetails?.about ?? "Write Something About Yourself"}
+        <p className="text-sm leading-6 text-ink-200">
+          {details.about || <span className="text-ink-500">Write a short bio in settings.</span>}
         </p>
       </div>
-      <div className="my-10 flex flex-col gap-y-10 rounded-md border-[1px] border-richblack-700 bg-richblack-800 p-8 px-12">
-        <div className="flex w-full items-center justify-between">
-          <p className="text-lg font-semibold text-richblack-5">
-            Personal Details
-          </p>
-          <IconBtn
-            text="Edit"
-            onclick={() => {
-              navigate("/dashboard/settings")
-            }}
-          >
-            <RiEditBoxLine />
-          </IconBtn>
-        </div>
-        <div className="flex max-w-[500px] justify-between">
-          <div className="flex flex-col gap-y-5">
-            <div>
-              <p className="mb-2 text-sm text-richblack-600">First Name</p>
-              <p className="text-sm font-medium text-richblack-5">
-                {user?.firstName}
-              </p>
-            </div>
-            <div>
-              <p className="mb-2 text-sm text-richblack-600">Email</p>
-              <p className="text-sm font-medium text-richblack-5">
-                {user?.email}
-              </p>
-            </div>
-            <div>
-              <p className="mb-2 text-sm text-richblack-600">Gender</p>
-              <p className="text-sm font-medium text-richblack-5">
-                {user?.additionalDetails?.gender ?? "Add Gender"}
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-col gap-y-5">
-            <div>
-              <p className="mb-2 text-sm text-richblack-600">Last Name</p>
-              <p className="text-sm font-medium text-richblack-5">
-                {user?.lastName}
-              </p>
-            </div>
-            <div>
-              <p className="mb-2 text-sm text-richblack-600">Phone Number</p>
-              <p className="text-sm font-medium text-richblack-5">
-                {user?.additionalDetails?.contactNumber ?? "Add Contact Number"}
-              </p>
-            </div>
-            <div>
-              <p className="mb-2 text-sm text-richblack-600">Date Of Birth</p>
-              <p className="text-sm font-medium text-richblack-5">
-                {formattedDate(user?.additionalDetails?.dateOfBirth) ??
-                  "Add Date Of Birth"}
-              </p>
-            </div>
-          </div>
+
+      <div className="card p-6">
+        <h3 className="mb-5 font-semibold">Personal details</h3>
+        <div className="grid gap-5 sm:grid-cols-2">
+          <Field label="First name" value={user?.firstName} />
+          <Field label="Last name" value={user?.lastName} />
+          <Field label="Email" value={user?.email} />
+          <Field label="Phone" value={details.contactNumber} />
+          <Field label="Gender" value={details.gender} />
+          <Field label="Date of birth" value={details.dateOfBirth && formattedDate(details.dateOfBirth)} />
+          <Field label="Account type" value={user?.accountType} />
+          <Field label="Member since" value={user?.createdAt && formattedDate(user.createdAt)} />
         </div>
       </div>
-    </>
+    </div>
   )
 }

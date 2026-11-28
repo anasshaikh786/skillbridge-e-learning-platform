@@ -1,88 +1,177 @@
 const bcrypt = require("bcrypt")
+const crypto = require("crypto")
+const jwt = require("jsonwebtoken")
 const User = require("../models/User")
 const OTP = require("../models/OTP")
-const jwt = require("jsonwebtoken")
-const otpGenerator = require("otp-generator")
+const Profile = require("../models/Profile")
 const mailSender = require("../utils/mailSender")
 const emailTemplate = require("../mail/templates/emailVerificationTemplate")
 const { passwordUpdated } = require("../mail/templates/passwordUpdate")
-const Profile = require("../models/Profile")
-require("dotenv").config()
 
-// Signup Controller for Registering USers
+const { OTP_TTL_SECONDS } = OTP
+const OTP_RESEND_COOLDOWN_SECONDS = 45
+const OTP_MAX_ATTEMPTS = 5
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+const ALLOWED_SIGNUP_ROLES = ["Student", "Instructor"]
 
+const normalizeEmail = (email) => String(email || "").trim().toLowerCase()
+
+const generateOtp = () =>
+  // Cryptographically secure 6-digit code (000000-999999, zero padded)
+  crypto.randomInt(0, 1_000_000).toString().padStart(6, "0")
+
+const signToken = (user) =>
+  jwt.sign(
+    { email: user.email, id: user._id, accountType: user.accountType },
+    process.env.JWT_SECRET,
+    { expiresIn: "7d" }
+  )
+
+// POST /auth/sendotp
+exports.sendotp = async (req, res) => {
+  try {
+    const email = normalizeEmail(req.body.email)
+    if (!EMAIL_RE.test(email)) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Please enter a valid email address" })
+    }
+
+    if (await User.exists({ email })) {
+      return res.status(409).json({
+        success: false,
+        message: "An account with this email already exists. Please log in.",
+      })
+    }
+
+    // Throttle resends so the inbox (and our mail quota) isn't spammed
+    const latest = await OTP.findOne({ email }).sort({ createdAt: -1 })
+    if (latest) {
+      const secondsSince = (Date.now() - latest.createdAt.getTime()) / 1000
+      if (secondsSince < OTP_RESEND_COOLDOWN_SECONDS) {
+        const wait = Math.ceil(OTP_RESEND_COOLDOWN_SECONDS - secondsSince)
+        return res.status(429).json({
+          success: false,
+          message: `Please wait ${wait}s before requesting a new code`,
+          retryAfter: wait,
+        })
+      }
+    }
+
+    const otp = generateOtp()
+    const otpHash = await bcrypt.hash(otp, 8)
+
+    // Only one live code per email - a resend invalidates the previous one
+    await OTP.deleteMany({ email })
+    const otpDoc = await OTP.create({ email, otpHash })
+
+    try {
+      await mailSender(
+        email,
+        "Your SkillBridge verification code",
+        emailTemplate(otp, Math.round(OTP_TTL_SECONDS / 60))
+      )
+    } catch (mailError) {
+      await OTP.deleteOne({ _id: otpDoc._id })
+      return res.status(502).json({
+        success: false,
+        message:
+          "We couldn't send the verification email right now. Please try again in a minute.",
+      })
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Verification code sent. Check your inbox (and spam folder).",
+      expiresIn: OTP_TTL_SECONDS,
+      resendAfter: OTP_RESEND_COOLDOWN_SECONDS,
+    })
+  } catch (error) {
+    console.error("sendotp error:", error)
+    return res
+      .status(500)
+      .json({ success: false, message: "Could not send verification code" })
+  }
+}
+
+// POST /auth/signup
 exports.signup = async (req, res) => {
   try {
-    // Destructure fields from the request body
     const {
       firstName,
       lastName,
-      email: rawEmail,
       password,
       confirmPassword,
-      accountType,
-      contactNumber,
-      otp,
+      accountType = "Student",
     } = req.body
-    // Check if All Details are there or not
-    const email = rawEmail?.trim().toLowerCase()
+    const email = normalizeEmail(req.body.email)
+    const otp = String(req.body.otp || "").replace(/\D/g, "")
 
-    if (
-      !firstName ||
-      !lastName ||
-      !email ||
-      !password ||
-      !confirmPassword ||
-      !otp
-    ) {
-      return res.status(403).send({
+    if (!firstName?.trim() || !lastName?.trim() || !email || !password || !otp) {
+      return res
+        .status(400)
+        .json({ success: false, message: "All fields are required" })
+    }
+    if (!ALLOWED_SIGNUP_ROLES.includes(accountType)) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Invalid account type" })
+    }
+    if (password.length < 8) {
+      return res.status(400).json({
         success: false,
-        message: "All Fields are required",
+        message: "Password must be at least 8 characters",
       })
     }
-    // Check if password and confirm password match
     if (password !== confirmPassword) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Passwords do not match" })
+    }
+    if (await User.exists({ email })) {
+      return res.status(409).json({
+        success: false,
+        message: "An account with this email already exists. Please log in.",
+      })
+    }
+
+    const otpDoc = await OTP.findOne({ email }).sort({ createdAt: -1 })
+    const expired =
+      !otpDoc ||
+      Date.now() - otpDoc.createdAt.getTime() > OTP_TTL_SECONDS * 1000
+    if (expired) {
       return res.status(400).json({
         success: false,
+        code: "OTP_EXPIRED",
+        message: "This code has expired. Please request a new one.",
+      })
+    }
+    if (otpDoc.attempts >= OTP_MAX_ATTEMPTS) {
+      await OTP.deleteMany({ email })
+      return res.status(429).json({
+        success: false,
+        code: "OTP_LOCKED",
+        message: "Too many incorrect attempts. Please request a new code.",
+      })
+    }
+
+    const valid = await bcrypt.compare(otp, otpDoc.otpHash)
+    if (!valid) {
+      otpDoc.attempts += 1
+      await otpDoc.save()
+      const left = OTP_MAX_ATTEMPTS - otpDoc.attempts
+      return res.status(400).json({
+        success: false,
+        code: "OTP_INVALID",
         message:
-          "Password and Confirm Password do not match. Please try again.",
+          left > 0
+            ? `Incorrect code. ${left} attempt${left === 1 ? "" : "s"} left.`
+            : "Too many incorrect attempts. Please request a new code.",
+        attemptsLeft: left,
       })
     }
 
-    // Check if user already exists
-    const existingUser = await User.findOne({ email })
-    if (existingUser) {
-      return res.status(400).json({
-        success: false,
-        message: "User already exists. Please sign in to continue.",
-      })
-    }
-
-    // Find the most recent OTP for the email
-    const response = await OTP.find({ email }).sort({ createdAt: -1 }).limit(1)
-    console.log(response)
-    if (response.length === 0) {
-      // OTP not found for the email
-      return res.status(400).json({
-        success: false,
-        message: "The OTP is not valid",
-      })
-    } else if (otp !== response[0].otp) {
-      // Invalid OTP
-      return res.status(400).json({
-        success: false,
-        message: "The OTP is not valid",
-      })
-    }
-
-    // Hash the password
     const hashedPassword = await bcrypt.hash(password, 10)
-
-    // Create the user
-    let approved = ""
-    approved === "Instructor" ? (approved = false) : (approved = true)
-
-    // Create the Additional Profile For User
     const profileDetails = await Profile.create({
       gender: null,
       dateOfBirth: null,
@@ -90,24 +179,38 @@ exports.signup = async (req, res) => {
       contactNumber: null,
     })
     const user = await User.create({
-      firstName,
-      lastName,
+      firstName: firstName.trim(),
+      lastName: lastName.trim(),
       email,
-      contactNumber,
       password: hashedPassword,
-      accountType: accountType,
-      approved: approved,
+      accountType,
+      approved: true,
       additionalDetails: profileDetails._id,
       image: "",
     })
 
-    return res.status(200).json({
+    await OTP.deleteMany({ email })
+
+    // Log the user straight in after verification - one less step
+    const token = signToken(user)
+    const populated = await User.findById(user._id)
+      .populate("additionalDetails")
+      .select("-password -token -resetPasswordExpires")
+
+    return res.status(201).json({
       success: true,
-      user,
-      message: "User registered successfully",
+      token,
+      user: populated,
+      message: "Account created successfully",
     })
   } catch (error) {
-    console.error(error)
+    console.error("signup error:", error)
+    if (error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: "An account with this email already exists.",
+      })
+    }
     return res.status(500).json({
       success: false,
       message: "User cannot be registered. Please try again.",
@@ -115,213 +218,92 @@ exports.signup = async (req, res) => {
   }
 }
 
-// Login controller for authenticating users
+// POST /auth/login
 exports.login = async (req, res) => {
   try {
-    // Get email and password from request body
-    const { email: rawEmail, password } = req.body
-    const email = rawEmail?.trim().toLowerCase()
+    const email = normalizeEmail(req.body.email)
+    const { password } = req.body
 
-    // Check if email or password is missing
     if (!email || !password) {
-      // Return 400 Bad Request status code with error message
-      return res.status(400).json({
-        success: false,
-        message: `Please Fill up All the Required Fields`,
-      })
+      return res
+        .status(400)
+        .json({ success: false, message: "Email and password are required" })
     }
 
-    // Find user with provided email
     const user = await User.findOne({ email }).populate("additionalDetails")
-
-    // If user not found with provided email
-    if (!user) {
-      // Return 401 Unauthorized status code with error message
-      return res.status(401).json({
-        success: false,
-        message: `User is not Registered with Us Please SignUp to Continue`,
-      })
-    }
-
-    // Generate JWT token and Compare Password
-    if (await bcrypt.compare(password, user.password)) {
-      const token = jwt.sign(
-        { email: user.email, id: user._id, role: user.role },
-        process.env.JWT_SECRET,
-        {
-          expiresIn: "24h",
-        }
-      )
-
-      // Save token to user document in database
-      user.token = token
-      user.password = undefined
-      // Set cookie for token and return success response
-      const options = {
-        expires: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
-        httpOnly: true,
-      }
-      res.cookie("token", token, options).status(200).json({
-        success: true,
-        token,
-        user,
-        message: `User Login Success`,
-      })
-    } else {
-      return res.status(401).json({
-        success: false,
-        message: `Password is incorrect`,
-      })
-    }
-  } catch (error) {
-    console.error(error)
-    // Return 500 Internal Server Error status code with error message
-    return res.status(500).json({
-      success: false,
-      message: `Login Failure Please Try Again`,
-    })
-  }
-}
-// Send OTP For Email Verification
-exports.sendotp = async (req, res) => {
-  try {
-    const email = req.body.email?.trim().toLowerCase()
-
-    if (!email) {
-      return res.status(400).json({
-        success: false,
-        message: `Email is required`,
-      })
-    }
-
-    // Check if user is already present
-    // Find user with provided email
-    const checkUserPresent = await User.findOne({ email })
-    // to be used in case of signup
-
-    // If user found with provided email
-    if (checkUserPresent) {
-      // Return 401 Unauthorized status code with error message
-      return res.status(401).json({
-        success: false,
-        message: `User is Already Registered`,
-      })
-    }
-
-    let otp = otpGenerator.generate(6, {
-      upperCaseAlphabets: false,
-      lowerCaseAlphabets: false,
-      specialChars: false,
-    })
-    let result = await OTP.findOne({ otp: otp })
-    console.log("Result is Generate OTP Func")
-    console.log("Result", result)
-    while (result) {
-      otp = otpGenerator.generate(6, {
-        upperCaseAlphabets: false,
-        lowerCaseAlphabets: false,
-        specialChars: false,
-      })
-      result = await OTP.findOne({ otp: otp })
-    }
-    await OTP.deleteMany({ email })
-    const otpBody = await OTP.create({ email, otp })
-    console.log("OTP Body", otpBody._id)
-
-    try {
-      const mailResponse = await mailSender(
-        email,
-        "Verification Email",
-        emailTemplate(otp)
-      )
-      console.log("OTP email sent successfully:", mailResponse.response)
-    } catch (mailError) {
-      await OTP.deleteOne({ _id: otpBody._id })
-      console.error("Error occurred while sending OTP email:", mailError)
-      return res.status(502).json({
-        success: false,
-        message:
-          "Could not send OTP email. Please check the mail service configuration.",
-        mailError: {
-          code: mailError.code,
-          command: mailError.command,
-          responseCode: mailError.responseCode,
-          response: mailError.response,
-        },
-      })
-    }
-
-    res.status(200).json({
-      success: true,
-      message: `OTP Sent Successfully`,
-    })
-  } catch (error) {
-    console.log(error.message)
-    return res.status(500).json({ success: false, error: error.message })
-  }
-}
-
-// Controller for Changing Password
-exports.changePassword = async (req, res) => {
-  try {
-    // Get user data from req.user
-    const userDetails = await User.findById(req.user.id)
-
-    // Get old password, new password, and confirm new password from req.body
-    const { oldPassword, newPassword } = req.body
-
-    // Validate old password
-    const isPasswordMatch = await bcrypt.compare(
-      oldPassword,
-      userDetails.password
-    )
-    if (!isPasswordMatch) {
-      // If old password does not match, return a 401 (Unauthorized) error
+    // Same message for both cases so emails can't be enumerated
+    if (!user || !(await bcrypt.compare(password, user.password))) {
       return res
         .status(401)
-        .json({ success: false, message: "The password is incorrect" })
+        .json({ success: false, message: "Incorrect email or password" })
     }
 
-    // Update password
-    const encryptedPassword = await bcrypt.hash(newPassword, 10)
-    const updatedUserDetails = await User.findByIdAndUpdate(
-      req.user.id,
-      { password: encryptedPassword },
-      { new: true }
-    )
+    const token = signToken(user)
+    const safeUser = user.toObject()
+    delete safeUser.password
+    delete safeUser.token
+    delete safeUser.resetPasswordExpires
 
-    // Send notification email
-    try {
-      const emailResponse = await mailSender(
-        updatedUserDetails.email,
-        "Password for your account has been updated",
-        passwordUpdated(
-          updatedUserDetails.email,
-          `Password updated successfully for ${updatedUserDetails.firstName} ${updatedUserDetails.lastName}`
-        )
-      )
-      console.log("Email sent successfully:", emailResponse.response)
-    } catch (error) {
-      // If there's an error sending the email, log the error and return a 500 (Internal Server Error) error
-      console.error("Error occurred while sending email:", error)
-      return res.status(500).json({
+    res
+      .cookie("token", token, {
+        expires: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        httpOnly: true,
+        sameSite: "lax",
+        secure: process.env.NODE_ENV === "production",
+      })
+      .status(200)
+      .json({ success: true, token, user: safeUser, message: "Login successful" })
+  } catch (error) {
+    console.error("login error:", error)
+    return res
+      .status(500)
+      .json({ success: false, message: "Login failed. Please try again." })
+  }
+}
+
+// POST /auth/changepassword
+exports.changePassword = async (req, res) => {
+  try {
+    const userDetails = await User.findById(req.user.id)
+    const { oldPassword, newPassword } = req.body
+
+    if (!oldPassword || !newPassword) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Both passwords are required" })
+    }
+    if (newPassword.length < 8) {
+      return res.status(400).json({
         success: false,
-        message: "Error occurred while sending email",
-        error: error.message,
+        message: "New password must be at least 8 characters",
       })
     }
+    if (!(await bcrypt.compare(oldPassword, userDetails.password))) {
+      return res
+        .status(401)
+        .json({ success: false, message: "Current password is incorrect" })
+    }
 
-    // Return success response
+    userDetails.password = await bcrypt.hash(newPassword, 10)
+    await userDetails.save()
+
+    // Notification email is best-effort; the password change already succeeded
+    mailSender(
+      userDetails.email,
+      "Your SkillBridge password was changed",
+      passwordUpdated(
+        userDetails.email,
+        `${userDetails.firstName} ${userDetails.lastName}`
+      )
+    ).catch(() => {})
+
     return res
       .status(200)
       .json({ success: true, message: "Password updated successfully" })
   } catch (error) {
-    // If there's an error updating the password, log the error and return a 500 (Internal Server Error) error
-    console.error("Error occurred while updating password:", error)
-    return res.status(500).json({
-      success: false,
-      message: "Error occurred while updating password",
-      error: error.message,
-    })
+    console.error("changePassword error:", error)
+    return res
+      .status(500)
+      .json({ success: false, message: "Error occurred while updating password" })
   }
 }

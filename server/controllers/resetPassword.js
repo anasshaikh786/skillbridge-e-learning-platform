@@ -1,94 +1,105 @@
-const User = require("../models/User")
-const mailSender = require("../utils/mailSender")
 const bcrypt = require("bcrypt")
 const crypto = require("crypto")
+const User = require("../models/User")
+const mailSender = require("../utils/mailSender")
+const {
+  resetPasswordTemplate,
+} = require("../mail/templates/resetPasswordTemplate")
+
+const hashToken = (token) =>
+  crypto.createHash("sha256").update(token).digest("hex")
+
+const clientUrl = () =>
+  (process.env.CLIENT_URL || "http://localhost:3000")
+    .split(",")[0]
+    .trim()
+    .replace(/\/$/, "")
+
+// POST /auth/reset-password-token
 exports.resetPasswordToken = async (req, res) => {
+  const genericOk = {
+    success: true,
+    message:
+      "If an account exists for this email, a reset link is on its way.",
+  }
   try {
-    const email = req.body.email
-    const user = await User.findOne({ email: email })
-    if (!user) {
-      return res.json({
-        success: false,
-        message: `This Email: ${email} is not Registered With Us Enter a Valid Email `,
-      })
+    const email = String(req.body.email || "").trim().toLowerCase()
+    if (!email) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Email is required" })
     }
-    const token = crypto.randomBytes(20).toString("hex")
 
-    const updatedDetails = await User.findOneAndUpdate(
-      { email: email },
-      {
-        token: token,
-        resetPasswordExpires: Date.now() + 3600000,
-      },
-      { new: true }
-    )
-    console.log("DETAILS", updatedDetails)
+    const user = await User.findOne({ email })
+    // Don't reveal whether the email is registered
+    if (!user) return res.json(genericOk)
 
-    const clientUrl =
-      (process.env.CLIENT_URL || "https://skillbridge-e-learning-platform-8wj.vercel.app")
-        .split(",")[0]
-        .trim()
-        .replace(/\/$/, "")
-    const url = `${clientUrl}/update-password/${token}`
+    const token = crypto.randomBytes(32).toString("hex")
+    // Store only a hash of the token, like a password
+    user.token = hashToken(token)
+    user.resetPasswordExpires = Date.now() + 60 * 60 * 1000
+    await user.save()
 
     await mailSender(
       email,
-      "Password Reset",
-      `Your Link for email verification is ${url}. Please click this url to reset your password.`
+      "Reset your SkillBridge password",
+      resetPasswordTemplate(user.firstName, `${clientUrl()}/update-password/${token}`)
     )
 
-    res.json({
-      success: true,
-      message:
-        "Email Sent Successfully, Please Check Your Email to Continue Further",
-    })
+    return res.json(genericOk)
   } catch (error) {
-    return res.json({
-      error: error.message,
+    console.error("resetPasswordToken error:", error.message)
+    return res.status(502).json({
       success: false,
-      message: `Some Error in Sending the Reset Message`,
+      message: "Could not send the reset email. Please try again shortly.",
     })
   }
 }
 
+// POST /auth/reset-password
 exports.resetPassword = async (req, res) => {
   try {
     const { password, confirmPassword, token } = req.body
 
+    if (!token || !password) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Missing token or password" })
+    }
+    if (password.length < 8) {
+      return res.status(400).json({
+        success: false,
+        message: "Password must be at least 8 characters",
+      })
+    }
     if (confirmPassword !== password) {
-      return res.json({
-        success: false,
-        message: "Password and Confirm Password Does not Match",
-      })
+      return res
+        .status(400)
+        .json({ success: false, message: "Passwords do not match" })
     }
-    const userDetails = await User.findOne({ token: token })
-    if (!userDetails) {
-      return res.json({
-        success: false,
-        message: "Token is Invalid",
-      })
-    }
-    if (!(userDetails.resetPasswordExpires > Date.now())) {
-      return res.status(403).json({
-        success: false,
-        message: `Token is Expired, Please Regenerate Your Token`,
-      })
-    }
-    const encryptedPassword = await bcrypt.hash(password, 10)
-    await User.findOneAndUpdate(
-      { token: token },
-      { password: encryptedPassword },
-      { new: true }
-    )
-    res.json({
-      success: true,
-      message: `Password Reset Successful`,
+
+    const user = await User.findOne({
+      token: hashToken(token),
+      resetPasswordExpires: { $gt: Date.now() },
     })
+    if (!user) {
+      return res.status(400).json({
+        success: false,
+        message: "This reset link is invalid or has expired. Request a new one.",
+      })
+    }
+
+    user.password = await bcrypt.hash(password, 10)
+    // One-time link: invalidate after use
+    user.token = undefined
+    user.resetPasswordExpires = undefined
+    await user.save()
+
+    return res.json({ success: true, message: "Password reset successful" })
   } catch (error) {
-    return res.json({
-      error: error.message,
-      success: false,
-      message: `Some Error in Updating the Password`,
-    })
+    console.error("resetPassword error:", error.message)
+    return res
+      .status(500)
+      .json({ success: false, message: "Could not reset password" })
   }
 }

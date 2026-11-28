@@ -1,99 +1,107 @@
-import { useEffect, useState } from "react"
-import ProgressBar from "@ramonak/react-progress-bar"
-import { useSelector } from "react-redux"
-import { useNavigate } from "react-router-dom"
+import { useCallback, useEffect, useState } from "react"
+import { FiBookOpen, FiClock, FiPlayCircle } from "react-icons/fi"
+import { Link } from "react-router-dom"
 
+import { errorMessage } from "../../../services/apiConnector"
 import { getUserEnrolledCourses } from "../../../services/operations/profileAPI"
+import { cn, EmptyState, ErrorState, PageHeader, ProgressBar } from "../../ui"
+
+const lectureUrl = (course) => {
+  const section = course.courseContent?.find((s) => s.subSection?.length)
+  const lecture = section?.subSection?.[0]
+  return section ? `/view-course/${course._id}/section/${section._id}/sub-section/${lecture._id}` : null
+}
+
+const TABS = [
+  ["all", "All"],
+  ["progress", "In progress"],
+  ["done", "Completed"],
+]
 
 export default function EnrolledCourses() {
-  const { token } = useSelector((state) => state.auth)
-  const navigate = useNavigate()
+  const [state, setState] = useState({ loading: true, courses: [], error: null })
+  const [tab, setTab] = useState("all")
 
-  const [enrolledCourses, setEnrolledCourses] = useState(null)
-
-  useEffect(() => {
-    ;(async () => {
-      try {
-        const res = await getUserEnrolledCourses(token) // Getting all the published and the drafted courses
-
-        // Filtering the published course out
-        const filterPublishCourse = res.filter((ele) => ele.status !== "Draft")
-        // console.log(
-        //   "Viewing all the couse that is Published",
-        //   filterPublishCourse
-        // )
-
-        setEnrolledCourses(filterPublishCourse)
-      } catch (error) {
-        console.log("Could not fetch enrolled courses.")
-      }
-    })()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  const load = useCallback(async () => {
+    setState((s) => ({ ...s, loading: true, error: null }))
+    try {
+      setState({ loading: false, courses: await getUserEnrolledCourses(), error: null })
+    } catch (e) {
+      setState({ loading: false, courses: [], error: errorMessage(e) })
+    }
   }, [])
 
+  useEffect(() => {
+    load()
+  }, [load])
+
+  const filtered = state.courses.filter((c) =>
+    tab === "done" ? c.progressPercentage >= 100 : tab === "progress" ? c.progressPercentage < 100 : true
+  )
+
   return (
-    <>
-      <div className="text-3xl text-richblack-50">Enrolled Courses</div>
-      {!enrolledCourses ? (
-        <div className="grid min-h-[calc(100vh-3.5rem)] place-items-center">
-          <div className="spinner"></div>
+    <div>
+      <PageHeader title="My learning" subtitle="Pick up where you left off." />
+      <div className="mb-6 flex gap-2">
+        {TABS.map(([key, label]) => (
+          <button
+            key={key}
+            onClick={() => setTab(key)}
+            className={cn(
+              "rounded-full border px-4 py-1.5 text-sm transition",
+              tab === key ? "border-brand-400 bg-brand-500/15 text-white" : "border-ink-700 text-ink-300 hover:text-white"
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {state.loading ? (
+        <div className="grid gap-4 sm:grid-cols-2">
+          {[0, 1, 2, 3].map((i) => <div key={i} className="skeleton h-28 rounded-2xl" />)}
         </div>
-      ) : !enrolledCourses.length ? (
-        <p className="grid h-[10vh] w-full place-content-center text-richblack-5">
-          You have not enrolled in any course yet.
-          {/* TODO: Modify this Empty State */}
-        </p>
+      ) : state.error ? (
+        <ErrorState message={state.error} onRetry={load} />
+      ) : filtered.length === 0 ? (
+        <EmptyState
+          icon={FiBookOpen}
+          title={state.courses.length ? "Nothing here yet" : "You haven't enrolled in a course"}
+          description={state.courses.length ? "Try another tab." : "Find something you love in the catalog. There are free courses too!"}
+          action={!state.courses.length && <Link to="/catalog" className="btn-primary">Browse courses</Link>}
+        />
       ) : (
-        <div className="my-8 text-richblack-5">
-          {/* Headings */}
-          <div className="flex rounded-t-lg bg-richblack-500 ">
-            <p className="w-[45%] px-5 py-3">Course Name</p>
-            <p className="w-1/4 px-2 py-3">Duration</p>
-            <p className="flex-1 px-2 py-3">Progress</p>
-          </div>
-          {/* Course Names */}
-          {enrolledCourses.map((course, i, arr) => (
-            <div
-              className={`flex items-center border border-richblack-700 ${
-                i === arr.length - 1 ? "rounded-b-lg" : "rounded-none"
-              }`}
-              key={i}
-            >
-              <div
-                className="flex w-[45%] cursor-pointer items-center gap-4 px-5 py-3"
-                onClick={() => {
-                  navigate(
-                    `/view-course/${course?._id}/section/${course.courseContent?.[0]?._id}/sub-section/${course.courseContent?.[0]?.subSection?.[0]?._id}`
-                  )
-                }}
-              >
-                <img
-                  src={course.thumbnail}
-                  alt="course_img"
-                  className="h-14 w-14 rounded-lg object-cover"
-                />
-                <div className="flex max-w-xs flex-col gap-2">
-                  <p className="font-semibold">{course.courseName}</p>
-                  <p className="text-xs text-richblack-300">
-                    {course.courseDescription.length > 50
-                      ? `${course.courseDescription.slice(0, 50)}...`
-                      : course.courseDescription}
+        <div className="grid gap-4 sm:grid-cols-2">
+          {filtered.map((course) => {
+            const url = lectureUrl(course)
+            const done = course.progressPercentage >= 100
+            return (
+              <div key={course._id} className="card group flex gap-4 p-3 transition hover:border-brand-500/40">
+                <img src={course.thumbnail} alt="" className="h-24 w-32 shrink-0 rounded-xl object-cover" />
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <h3 className="line-clamp-2 text-sm font-semibold text-white">{course.courseName}</h3>
+                  <p className="mt-1 flex items-center gap-1 text-xs text-ink-400">
+                    <FiClock /> {course.totalDuration} · {course.completedLectures}/{course.totalLectures} lectures
                   </p>
+                  <div className="mt-auto space-y-2 pt-2">
+                    <div className="flex items-center gap-2">
+                      <ProgressBar value={course.progressPercentage} />
+                      <span className="text-xs text-ink-300">{Math.round(course.progressPercentage)}%</span>
+                    </div>
+                    {url ? (
+                      <Link to={url} className="btn-secondary btn-sm w-full">
+                        <FiPlayCircle /> {done ? "Review" : course.completedLectures ? "Continue" : "Start"}
+                      </Link>
+                    ) : (
+                      <span className="text-xs text-ink-500">Content coming soon</span>
+                    )}
+                  </div>
                 </div>
               </div>
-              <div className="w-1/4 px-2 py-3">{course?.totalDuration}</div>
-              <div className="flex w-1/5 flex-col gap-2 px-2 py-3">
-                <p>Progress: {course.progressPercentage || 0}%</p>
-                <ProgressBar
-                  completed={course.progressPercentage || 0}
-                  height="8px"
-                  isLabelVisible={false}
-                />
-              </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       )}
-    </>
+    </div>
   )
 }

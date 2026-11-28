@@ -1,86 +1,47 @@
-import { FaCheck } from "react-icons/fa"
+import { FiCheck } from "react-icons/fi"
 import { useSelector } from "react-redux"
 
+import { cn } from "../../../ui"
 import CourseBuilderForm from "./CourseBuilder/CourseBuilderForm"
 import CourseInformationForm from "./CourseInformation/CourseInformationForm"
 import PublishCourse from "./PublishCourse"
 
+const STEPS = ["Course details", "Curriculum", "Publish"]
+
 export default function RenderSteps() {
   const { step } = useSelector((state) => state.course)
 
-  const steps = [
-    {
-      id: 1,
-      title: "Course Information",
-    },
-    {
-      id: 2,
-      title: "Course Builder",
-    },
-    {
-      id: 3,
-      title: "Publish",
-    },
-  ]
-
   return (
     <>
-      <div className="relative mb-2 flex w-full justify-center">
-        {steps.map((item) => (
-          <>
-            <div
-              className="flex flex-col items-center "
-              key={item.id}
-            >
-              <button
-                className={`grid cursor-default aspect-square w-[34px] place-items-center rounded-full border-[1px] ${
-                  step === item.id
-                    ? "border-yellow-50 bg-yellow-900 text-yellow-50"
-                    : "border-richblack-700 bg-richblack-800 text-richblack-300"
-                } ${step > item.id && "bg-yellow-50 text-yellow-50"}} `}
-              >
-                {step > item.id ? (
-                  <FaCheck className="font-bold text-richblack-900" />
-                ) : (
-                  item.id
-                )}
-              </button>
-              
-            </div>
-            {item.id !== steps.length && (
-              <>
-                <div
-                  className={`h-[calc(34px/2)] w-[33%]  border-dashed border-b-2 ${
-                  step > item.id  ? "border-yellow-50" : "border-richblack-500"
-                } `}
-                ></div>
-              </>
-            )}
-          </>
-        ))}
-      </div>
-
-      <div className="relative mb-16 flex w-full select-none justify-between">
-        {steps.map((item) => (
-          <>
-            <div
-              className="flex min-w-[130px] flex-col items-center gap-y-2"
-              key={item.id}
-            >
-              
-              <p
-                className={`text-sm ${
-                  step >= item.id ? "text-richblack-5" : "text-richblack-500"
-                }`}
-              >
-                {item.title}
-              </p>
-            </div>
-            
-          </>
-        ))}
-      </div>
-      {/* Render specific component based on current step */}
+      <ol className="mb-8 flex items-center">
+        {STEPS.map((label, i) => {
+          const n = i + 1
+          const done = step > n
+          const active = step === n
+          return (
+            <li key={label} className={cn("flex items-center", i < STEPS.length - 1 && "flex-1")}>
+              <div className="flex items-center gap-2">
+                <span
+                  className={cn(
+                    "grid h-8 w-8 shrink-0 place-items-center rounded-full border text-sm font-semibold transition",
+                    done && "border-mint-400 bg-mint-400/15 text-mint-400",
+                    active && "border-brand-400 bg-brand-500 text-white shadow-glow",
+                    !done && !active && "border-ink-600 text-ink-400"
+                  )}
+                >
+                  {done ? <FiCheck /> : n}
+                </span>
+                <span className={cn("hidden text-sm sm:block", active ? "font-semibold text-white" : "text-ink-400")}>
+                  {label}
+                </span>
+              </div>
+              {i < STEPS.length - 1 && (
+                <span className={cn("mx-3 h-px flex-1", done ? "bg-mint-400/50" : "bg-ink-700")} />
+              )}
+            </li>
+          )
+        })}
+      </ol>
       {step === 1 && <CourseInformationForm />}
       {step === 2 && <CourseBuilderForm />}
       {step === 3 && <PublishCourse />}

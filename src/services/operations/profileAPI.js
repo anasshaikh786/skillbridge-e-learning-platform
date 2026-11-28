@@ -1,85 +1,58 @@
 import { toast } from "react-hot-toast"
 
-import { setLoading, setUser } from "../../slices/profileSlice"
-import { apiConnector } from "../apiConnector"
+import { setLoading, setUser, setWishlist } from "../../slices/profileSlice"
+import { apiConnector, errorMessage } from "../apiConnector"
 import { profileEndpoints } from "../apis"
-import { logout } from "./authAPI"
 
 const {
   GET_USER_DETAILS_API,
   GET_USER_ENROLLED_COURSES_API,
   GET_INSTRUCTOR_DATA_API,
+  GET_WISHLIST_API,
+  TOGGLE_WISHLIST_API,
 } = profileEndpoints
 
-export function getUserDetails(token, navigate) {
+// Refresh the cached user silently on app load (401s are handled globally)
+export function getUserDetails() {
   return async (dispatch) => {
-    const toastId = toast.loading("Loading...")
     dispatch(setLoading(true))
     try {
-      const response = await apiConnector("GET", GET_USER_DETAILS_API, null, {
-        Authorization: `Bearer ${token}`,
-      })
-      console.log("GET_USER_DETAILS API RESPONSE............", response)
-
-      if (!response.data.success) {
-        throw new Error(response.data.message)
-      }
-      const userImage = response.data.data.image
-        ? response.data.data.image
-        : `https://api.dicebear.com/5.x/initials/svg?seed=${response.data.data.firstName} ${response.data.data.lastName}`
-      dispatch(setUser({ ...response.data.data, image: userImage }))
+      const { data } = await apiConnector("GET", GET_USER_DETAILS_API)
+      if (data.success) dispatch(setUser(data.data))
     } catch (error) {
-      dispatch(logout(navigate))
-      console.log("GET_USER_DETAILS API ERROR............", error)
-      toast.error("Could Not Get User Details")
+      // Network errors keep the cached user; auth errors trigger logout via interceptor
+    } finally {
+      dispatch(setLoading(false))
     }
-    toast.dismiss(toastId)
-    dispatch(setLoading(false))
   }
 }
 
-export async function getUserEnrolledCourses(token) {
-  const toastId = toast.loading("Loading...")
-  let result = []
-  try {
-    const response = await apiConnector(
-      "GET",
-      GET_USER_ENROLLED_COURSES_API,
-      null,
-      {
-        Authorization: `Bearer ${token}`,
-      }
-    )
-    // console.log(
-    //   "GET_USER_ENROLLED_COURSES_API API RESPONSE............",
-    //   response
-    // )
-
-    if (!response.data.success) {
-      throw new Error(response.data.message)
-    }
-    result = response.data.data
-  } catch (error) {
-    console.log("GET_USER_ENROLLED_COURSES_API API ERROR............", error)
-    toast.error("Could Not Get Enrolled Courses")
-  }
-  toast.dismiss(toastId)
-  return result
+export async function getUserEnrolledCourses() {
+  const { data } = await apiConnector("GET", GET_USER_ENROLLED_COURSES_API)
+  if (!data.success) throw new Error(data.message)
+  return data.data
 }
 
-export async function getInstructorData(token) {
-  const toastId = toast.loading("Loading...")
-  let result = []
-  try {
-    const response = await apiConnector("GET", GET_INSTRUCTOR_DATA_API, null, {
-      Authorization: `Bearer ${token}`,
-    })
-    console.log("GET_INSTRUCTOR_DATA_API API RESPONSE............", response)
-    result = response?.data?.courses
-  } catch (error) {
-    console.log("GET_INSTRUCTOR_DATA_API API ERROR............", error)
-    toast.error("Could Not Get Instructor Data")
+export async function getInstructorData() {
+  const { data } = await apiConnector("GET", GET_INSTRUCTOR_DATA_API)
+  return data?.courses || []
+}
+
+export async function fetchWishlist() {
+  const { data } = await apiConnector("GET", GET_WISHLIST_API)
+  return data?.data || []
+}
+
+export function toggleWishlist(courseId) {
+  return async (dispatch) => {
+    try {
+      const { data } = await apiConnector("POST", TOGGLE_WISHLIST_API, { courseId })
+      dispatch(setWishlist(data.wishlist))
+      toast.success(data.message)
+      return data.wishlisted
+    } catch (error) {
+      toast.error(errorMessage(error, "Could not update wishlist"))
+      return null
+    }
   }
-  toast.dismiss(toastId)
-  return result
 }

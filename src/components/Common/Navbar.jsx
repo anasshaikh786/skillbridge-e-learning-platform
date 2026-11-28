@@ -1,176 +1,248 @@
-import { useEffect, useState } from "react"
-import { AiOutlineMenu, AiOutlineShoppingCart } from "react-icons/ai"
-import { BsChevronDown } from "react-icons/bs"
+import { useEffect, useRef, useState } from "react"
+import { FiChevronDown, FiMenu, FiSearch, FiShoppingCart, FiX } from "react-icons/fi"
 import { useSelector } from "react-redux"
-import { Link, matchPath, useLocation } from "react-router-dom"
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom"
 
-import logo from "../../assets/Logo/Logo-Full-Dark.png"
-import { NavbarLinks } from "../../data/navbar-links"
-import { apiConnector } from "../../services/apiConnector"
-import { categories } from "../../services/apis"
+import useOnClickOutside from "../../hooks/useOnClickOutside"
+import { fetchCourseCategories } from "../../services/operations/courseDetailsAPI"
 import { ACCOUNT_TYPE } from "../../utils/constants"
+import { slugify } from "../../utils/slug"
 import ProfileDropdown from "../core/Auth/ProfileDropdown"
+import { cn, Logo } from "../ui"
 
-// const subLinks = [
-//   {
-//     title: "Python",
-//     link: "/catalog/python",
-//   },
-//   {
-//     title: "javascript",
-//     link: "/catalog/javascript",
-//   },
-//   {
-//     title: "web-development",
-//     link: "/catalog/web-development",
-//   },
-//   {
-//     title: "Android Development",
-//     link: "/catalog/Android Development",
-//   },
-// ];
+const linkClass = ({ isActive }) =>
+  cn(
+    "rounded-lg px-3 py-2 text-sm font-medium transition",
+    isActive ? "text-white" : "text-ink-300 hover:text-white"
+  )
 
-function Navbar() {
+function CatalogMenu({ categories }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef(null)
+  const location = useLocation()
+  useOnClickOutside(ref, () => setOpen(false))
+  useEffect(() => {
+    setOpen(false)
+  }, [location.pathname])
+
+  return (
+    <div
+      ref={ref}
+      className="relative"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+    >
+      <button
+        className={cn(
+          "flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-medium transition",
+          location.pathname.startsWith("/catalog") ? "text-white" : "text-ink-300 hover:text-white"
+        )}
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+      >
+        Catalog <FiChevronDown className={cn("transition", open && "rotate-180")} />
+      </button>
+      {open && (
+        <div className="absolute left-1/2 top-full z-50 w-[320px] -translate-x-1/2 pt-2">
+          <div className="card animate-fade-up bg-ink-850 p-2">
+            <Link
+              to="/catalog"
+              className="flex items-center justify-between rounded-xl px-3 py-2.5 text-sm font-semibold text-white hover:bg-ink-700"
+            >
+              Browse all courses <span className="text-brand-300">→</span>
+            </Link>
+            <div className="my-1 h-px bg-ink-700" />
+            {categories.length === 0 ? (
+              <p className="px-3 py-3 text-sm text-ink-400">Loading categories…</p>
+            ) : (
+              categories.map((c) => (
+                <Link
+                  key={c._id}
+                  to={`/catalog/${slugify(c.name)}`}
+                  className="flex items-center justify-between rounded-xl px-3 py-2 text-sm text-ink-200 hover:bg-ink-700 hover:text-white"
+                >
+                  {c.name}
+                  <span className="text-xs text-ink-400">{c.courseCount || 0}</span>
+                </Link>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default function Navbar() {
   const { token } = useSelector((state) => state.auth)
   const { user } = useSelector((state) => state.profile)
   const { totalItems } = useSelector((state) => state.cart)
   const location = useLocation()
-
-  const [subLinks, setSubLinks] = useState([])
-  const [loading, setLoading] = useState(false)
+  const navigate = useNavigate()
+  const [categories, setCategories] = useState([])
+  const [mobileOpen, setMobileOpen] = useState(false)
+  const [scrolled, setScrolled] = useState(false)
+  const [query, setQuery] = useState("")
 
   useEffect(() => {
-    ;(async () => {
-      setLoading(true)
+    let cancelled = false
+    const load = async (attempt = 0) => {
       try {
-        const res = await apiConnector("GET", categories.CATEGORIES_API)
-        setSubLinks(Array.isArray(res?.data?.data) ? res.data.data : [])
-      } catch (error) {
-        console.log("Could not fetch Categories.", error)
-        setSubLinks([])
+        const data = await fetchCourseCategories()
+        if (!cancelled) setCategories(data)
+      } catch {
+        // backend may be cold-starting: retry a few times quietly
+        if (!cancelled && attempt < 3) setTimeout(() => load(attempt + 1), 4000)
       }
-      setLoading(false)
-    })()
+    }
+    load()
+    return () => {
+      cancelled = true
+    }
   }, [])
 
-  // console.log("sub links", subLinks)
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 8)
+    onScroll()
+    window.addEventListener("scroll", onScroll, { passive: true })
+    return () => window.removeEventListener("scroll", onScroll)
+  }, [])
 
-  const matchRoute = (route) => {
-    return matchPath({ path: route }, location.pathname)
+  useEffect(() => {
+    setMobileOpen(false)
+  }, [location.pathname])
+
+  const isStudent = user?.accountType === ACCOUNT_TYPE.STUDENT
+
+  const onSearch = (e) => {
+    e.preventDefault()
+    if (!query.trim()) return
+    navigate(`/catalog?search=${encodeURIComponent(query.trim())}`)
+    setQuery("")
   }
 
   return (
-    <div
-      className={`flex h-14 items-center justify-center border-b-[1px] border-b-richblack-700 ${
-        location.pathname !== "/" ? "bg-richblack-800" : ""
-      } transition-all duration-200`}
+    <header
+      className={cn(
+        "sticky top-0 z-40 border-b transition-colors duration-300",
+        scrolled || location.pathname !== "/"
+          ? "border-ink-800 bg-ink-950/80 backdrop-blur-xl"
+          : "border-transparent bg-transparent"
+      )}
     >
-      <div className="flex w-11/12 max-w-maxContent items-center justify-between">
-        {/* Logo */}
-        <Link to="/">
-          <img
-            src={logo}
-            alt="SkillBridge"
-            className="h-8 w-40 object-contain"
-            loading="lazy"
-          />
-        </Link>
-        {/* Navigation links */}
-        <nav className="hidden md:block">
-          <ul className="flex gap-x-6 text-richblack-25">
-            {NavbarLinks.map((link, index) => (
-              <li key={index}>
-                {link.title === "Catalog" ? (
-                  <>
-                    <div
-                      className={`group relative flex cursor-pointer items-center gap-1 ${
-                        matchRoute("/catalog/:catalogName")
-                          ? "text-yellow-25"
-                          : "text-richblack-25"
-                      }`}
-                    >
-                      <p>{link.title}</p>
-                      <BsChevronDown />
-                      <div className="invisible absolute left-[50%] top-[50%] z-[1000] flex w-[200px] translate-x-[-50%] translate-y-[3em] flex-col rounded-lg bg-richblack-5 p-4 text-richblack-900 opacity-0 transition-all duration-150 group-hover:visible group-hover:translate-y-[1.65em] group-hover:opacity-100 lg:w-[300px]">
-                        <div className="absolute left-[50%] top-0 -z-10 h-6 w-6 translate-x-[80%] translate-y-[-40%] rotate-45 select-none rounded bg-richblack-5"></div>
-                        {loading ? (
-                          <p className="text-center">Loading...</p>
-                        ) : subLinks.length ? (
-                          <>
-                            {subLinks
-                              ?.filter(
-                                (subLink) => subLink?.courses?.length > 0
-                              )
-                              ?.map((subLink, i) => (
-                                <Link
-                                  to={`/catalog/${subLink.name
-                                    .split(" ")
-                                    .join("-")
-                                    .toLowerCase()}`}
-                                  className="rounded-lg bg-transparent py-4 pl-4 hover:bg-richblack-50"
-                                  key={i}
-                                >
-                                  <p>{subLink.name}</p>
-                                </Link>
-                              ))}
-                          </>
-                        ) : (
-                          <p className="text-center">No Courses Found</p>
-                        )}
-                      </div>
-                    </div>
-                  </>
-                ) : (
-                  <Link to={link?.path}>
-                    <p
-                      className={`${
-                        matchRoute(link?.path)
-                          ? "text-yellow-25"
-                          : "text-richblack-25"
-                      }`}
-                    >
-                      {link.title}
-                    </p>
-                  </Link>
-                )}
-              </li>
-            ))}
-          </ul>
+      <div className="container-x flex h-16 items-center gap-4">
+        <Logo />
+
+        <nav className="ml-4 hidden items-center lg:flex">
+          <NavLink to="/" end className={linkClass}>
+            Home
+          </NavLink>
+          <CatalogMenu categories={categories} />
+          <NavLink to="/about" className={linkClass}>
+            About
+          </NavLink>
+          <NavLink to="/contact" className={linkClass}>
+            Contact
+          </NavLink>
         </nav>
-        {/* Login / Signup / Dashboard */}
-        <div className="hidden items-center gap-x-4 md:flex">
-          {user && user?.accountType !== ACCOUNT_TYPE.INSTRUCTOR && (
-            <Link to="/dashboard/cart" className="relative">
-              <AiOutlineShoppingCart className="text-2xl text-richblack-100" />
+
+        <form onSubmit={onSearch} className="ml-auto hidden max-w-xs flex-1 md:block">
+          <label className="relative block">
+            <FiSearch className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search courses"
+              className="input h-10 rounded-full py-2 pl-9 text-sm"
+            />
+          </label>
+        </form>
+
+        <div className="ml-auto flex items-center gap-2 md:ml-0">
+          {isStudent && (
+            <Link
+              to="/dashboard/cart"
+              className="relative grid h-10 w-10 place-items-center rounded-full text-ink-200 hover:bg-ink-800 hover:text-white"
+              aria-label="Cart"
+            >
+              <FiShoppingCart className="text-lg" />
               {totalItems > 0 && (
-                <span className="absolute -bottom-2 -right-2 grid h-5 w-5 place-items-center overflow-hidden rounded-full bg-richblack-600 text-center text-xs font-bold text-yellow-100">
+                <span className="absolute -right-0.5 -top-0.5 grid h-5 min-w-[20px] place-items-center rounded-full bg-brand-500 px-1 text-[11px] font-bold text-white">
                   {totalItems}
                 </span>
               )}
             </Link>
           )}
-          {token === null && (
-            <Link to="/login">
-              <button className="rounded-[8px] border border-richblack-700 bg-richblack-800 px-[12px] py-[8px] text-richblack-100">
+          {token ? (
+            <ProfileDropdown />
+          ) : (
+            <div className="hidden items-center gap-2 sm:flex">
+              <Link to="/login" className="btn-ghost btn-sm">
                 Log in
-              </button>
-            </Link>
+              </Link>
+              <Link to="/signup" className="btn-primary btn-sm">
+                Get started
+              </Link>
+            </div>
           )}
-          {token === null && (
-            <Link to="/signup">
-              <button className="rounded-[8px] border border-richblack-700 bg-richblack-800 px-[12px] py-[8px] text-richblack-100">
-                Sign up
-              </button>
-            </Link>
-          )}
-          {token !== null && <ProfileDropdown />}
+          <button
+            className="grid h-10 w-10 place-items-center rounded-full text-ink-200 hover:bg-ink-800 lg:hidden"
+            onClick={() => setMobileOpen((v) => !v)}
+            aria-label="Toggle menu"
+          >
+            {mobileOpen ? <FiX size={20} /> : <FiMenu size={20} />}
+          </button>
         </div>
-        <button className="mr-4 md:hidden">
-          <AiOutlineMenu fontSize={24} fill="#AFB2BF" />
-        </button>
       </div>
-    </div>
+
+      {mobileOpen && (
+        <div className="animate-fade-up border-t border-ink-800 bg-ink-950/95 backdrop-blur-xl lg:hidden">
+          <div className="container-x flex flex-col gap-1 py-4">
+            <form onSubmit={onSearch} className="mb-2 md:hidden">
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search courses"
+                className="input"
+              />
+            </form>
+            {[
+              ["/", "Home"],
+              ["/catalog", "All courses"],
+              ["/about", "About"],
+              ["/contact", "Contact"],
+            ].map(([to, label]) => (
+              <NavLink key={to} to={to} end className={linkClass}>
+                {label}
+              </NavLink>
+            ))}
+            <p className="mt-3 px-3 text-xs font-semibold uppercase tracking-wider text-ink-400">
+              Categories
+            </p>
+            <div className="grid grid-cols-2 gap-1">
+              {categories.map((c) => (
+                <Link
+                  key={c._id}
+                  to={`/catalog/${slugify(c.name)}`}
+                  className="rounded-lg px-3 py-2 text-sm text-ink-300 hover:bg-ink-800 hover:text-white"
+                >
+                  {c.name}
+                </Link>
+              ))}
+            </div>
+            {!token && (
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                <Link to="/login" className="btn-secondary">
+                  Log in
+                </Link>
+                <Link to="/signup" className="btn-primary">
+                  Get started
+                </Link>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </header>
   )
 }
-
-export default Navbar

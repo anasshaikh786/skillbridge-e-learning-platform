@@ -1,267 +1,356 @@
-import React, { useEffect, useState } from "react"
-import { BiInfoCircle } from "react-icons/bi"
-import { HiOutlineGlobeAlt } from "react-icons/hi"
-import { ReactMarkdown } from "react-markdown/lib/react-markdown"
+import { useCallback, useEffect, useMemo, useState } from "react"
+import { toast } from "react-hot-toast"
+import {
+  FiCheck,
+  FiChevronDown,
+  FiClock,
+  FiGlobe,
+  FiHeart,
+  FiLayers,
+  FiPlayCircle,
+  FiShare2,
+  FiUsers,
+} from "react-icons/fi"
+import { HiSparkles } from "react-icons/hi2"
+import ReactMarkdown from "react-markdown"
 import { useDispatch, useSelector } from "react-redux"
-import { useNavigate, useParams } from "react-router-dom"
+import { Link, useNavigate, useParams } from "react-router-dom"
 
-import ConfirmationModal from "../components/Common/ConfirmationModal"
 import Footer from "../components/Common/Footer"
-import RatingStars from "../components/Common/RatingStars"
-import CourseAccordionBar from "../components/core/Course/CourseAccordionBar"
-import CourseDetailsCard from "../components/core/Course/CourseDetailsCard"
-import { formatDate } from "../services/formatDate"
+import {
+  avgRating,
+  cn,
+  ConfirmationModal,
+  ErrorState,
+  formatPrice,
+  PageLoader,
+  RatingStars,
+} from "../components/ui"
+import { errorMessage } from "../services/apiConnector"
 import { fetchCourseDetails } from "../services/operations/courseDetailsAPI"
-import { BuyCourse } from "../services/operations/studentFeaturesAPI"
-import GetAvgRating from "../utils/avgRating"
-import Error from "./Error"
+import { toggleWishlist } from "../services/operations/profileAPI"
+import { buyCourse } from "../services/operations/studentFeaturesAPI"
+import { addToCart } from "../slices/cartSlice"
+import { ACCOUNT_TYPE } from "../utils/constants"
+import { formattedDate } from "../utils/dateFormatter"
 
-function CourseDetails() {
-  const { user } = useSelector((state) => state.profile)
-  const { token } = useSelector((state) => state.auth)
-  const { loading } = useSelector((state) => state.profile)
-  const { paymentLoading } = useSelector((state) => state.course)
-  const dispatch = useDispatch()
-  const navigate = useNavigate()
+const fmtDuration = (sec) => {
+  const s = parseInt(sec) || 0
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`
+}
 
-  // Getting courseId from url parameter
-  const { courseId } = useParams()
-  // console.log(`course id: ${courseId}`)
-
-  // Declear a state to save the course details
-  const [response, setResponse] = useState(null)
-  const [confirmationModal, setConfirmationModal] = useState(null)
-  useEffect(() => {
-    // Calling fetchCourseDetails fucntion to fetch the details
-    ;(async () => {
-      try {
-        const res = await fetchCourseDetails(courseId)
-        // console.log("course details res: ", res)
-        setResponse(res)
-      } catch (error) {
-        console.log("Could not fetch Course Details")
-      }
-    })()
-  }, [courseId])
-
-  // console.log("response: ", response)
-
-  // Calculating Avg Review count
-  const [avgReviewCount, setAvgReviewCount] = useState(0)
-  useEffect(() => {
-    const count = GetAvgRating(response?.data?.courseDetails.ratingAndReviews)
-    setAvgReviewCount(count)
-  }, [response])
-  // console.log("avgReviewCount: ", avgReviewCount)
-
-  // // Collapse all
-  // const [collapse, setCollapse] = useState("")
-  const [isActive, setIsActive] = useState(Array(0))
-  const handleActive = (id) => {
-    // console.log("called", id)
-    setIsActive(
-      !isActive.includes(id)
-        ? isActive.concat([id])
-        : isActive.filter((e) => e !== id)
-    )
-  }
-
-  // Total number of lectures
-  const [totalNoOfLectures, setTotalNoOfLectures] = useState(0)
-  useEffect(() => {
-    let lectures = 0
-    response?.data?.courseDetails?.courseContent?.forEach((sec) => {
-      lectures += sec.subSection.length || 0
+function Curriculum({ sections }) {
+  const [open, setOpen] = useState(() => new Set(sections[0] ? [sections[0]._id] : []))
+  const toggle = (id) =>
+    setOpen((prev) => {
+      const next = new Set(prev)
+      next.has(id) ? next.delete(id) : next.add(id)
+      return next
     })
-    setTotalNoOfLectures(lectures)
-  }, [response])
-
-  if (loading || !response) {
-    return (
-      <div className="grid min-h-[calc(100vh-3.5rem)] place-items-center">
-        <div className="spinner"></div>
-      </div>
-    )
-  }
-  if (!response.success) {
-    return <Error />
-  }
-
-  const {
-    courseName,
-    courseDescription,
-    thumbnail,
-    price,
-    whatYouWillLearn,
-    courseContent,
-    ratingAndReviews,
-    instructor,
-    studentsEnroled,
-    createdAt,
-  } = response.data?.courseDetails
-
-  const handleBuyCourse = () => {
-    if (token) {
-      BuyCourse(token, [courseId], user, navigate, dispatch)
-      return
-    }
-    setConfirmationModal({
-      text1: "You are not logged in!",
-      text2: "Please login to Purchase Course.",
-      btn1Text: "Login",
-      btn2Text: "Cancel",
-      btn1Handler: () => navigate("/login"),
-      btn2Handler: () => setConfirmationModal(null),
-    })
-  }
-
-  if (paymentLoading) {
-    // console.log("payment loading")
-    return (
-      <div className="grid min-h-[calc(100vh-3.5rem)] place-items-center">
-        <div className="spinner"></div>
-      </div>
-    )
-  }
+  const allOpen = open.size === sections.length
 
   return (
-    <>
-      <div className={`relative w-full bg-richblack-800`}>
-        {/* Hero Section */}
-        <div className="mx-auto box-content px-4 lg:w-[1260px] 2xl:relative ">
-          <div className="mx-auto grid min-h-[450px] max-w-maxContentTab justify-items-center py-8 lg:mx-0 lg:justify-items-start lg:py-0 xl:max-w-[810px]">
-            <div className="relative block max-h-[30rem] lg:hidden">
-              <div className="absolute bottom-0 left-0 h-full w-full shadow-[#161D29_0px_-64px_36px_-28px_inset]"></div>
-              <img
-                src={thumbnail}
-                alt="course thumbnail"
-                className="aspect-auto w-full"
-              />
-            </div>
-            <div
-              className={`z-30 my-5 flex flex-col justify-center gap-4 py-5 text-lg text-richblack-5`}
+    <div>
+      <div className="mb-3 flex justify-end">
+        <button
+          onClick={() => setOpen(allOpen ? new Set() : new Set(sections.map((s) => s._id)))}
+          className="text-sm font-medium text-aqua-300 hover:underline"
+        >
+          {allOpen ? "Collapse all" : "Expand all"}
+        </button>
+      </div>
+      <div className="overflow-hidden rounded-2xl border border-ink-700">
+        {sections.map((section, i) => (
+          <div key={section._id} className={cn(i > 0 && "border-t border-ink-700")}>
+            <button
+              onClick={() => toggle(section._id)}
+              className="flex w-full items-center gap-3 bg-ink-850 px-5 py-4 text-left hover:bg-ink-800"
             >
-              <div>
-                <p className="text-4xl font-bold text-richblack-5 sm:text-[42px]">
-                  {courseName}
-                </p>
-              </div>
-              <p className={`text-richblack-200`}>{courseDescription}</p>
-              <div className="text-md flex flex-wrap items-center gap-2">
-                <span className="text-yellow-25">{avgReviewCount}</span>
-                <RatingStars Review_Count={avgReviewCount} Star_Size={24} />
-                <span>{`(${ratingAndReviews.length} reviews)`}</span>
-                <span>{`${studentsEnroled.length} students enrolled`}</span>
-              </div>
-              <div>
-                <p className="">
-                  Created By {`${instructor.firstName} ${instructor.lastName}`}
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-5 text-lg">
-                <p className="flex items-center gap-2">
-                  {" "}
-                  <BiInfoCircle /> Created at {formatDate(createdAt)}
-                </p>
-                <p className="flex items-center gap-2">
-                  {" "}
-                  <HiOutlineGlobeAlt /> English
-                </p>
-              </div>
-            </div>
-            <div className="flex w-full flex-col gap-4 border-y border-y-richblack-500 py-4 lg:hidden">
-              <p className="space-x-3 pb-4 text-3xl font-semibold text-richblack-5">
-                Rs. {price}
-              </p>
-              <button className="yellowButton" onClick={handleBuyCourse}>
-                Buy Now
-              </button>
-              <button className="blackButton">Add to Cart</button>
-            </div>
+              <FiChevronDown className={cn("text-ink-400 transition", open.has(section._id) && "rotate-180")} />
+              <span className="flex-1 font-semibold text-white">{section.sectionName}</span>
+              <span className="text-xs text-ink-400">{section.subSection.length} lectures</span>
+            </button>
+            {open.has(section._id) && (
+              <ul className="divide-y divide-ink-800 bg-ink-900/50">
+                {section.subSection.map((lec) => (
+                  <li key={lec._id} className="flex items-start gap-3 px-5 py-3 text-sm">
+                    <FiPlayCircle className="mt-0.5 shrink-0 text-ink-400" />
+                    <div className="flex-1">
+                      <p className="text-ink-100">{lec.title}</p>
+                      {lec.description && <p className="mt-0.5 text-xs text-ink-400">{lec.description}</p>}
+                    </div>
+                    <span className="text-xs text-ink-400">{fmtDuration(lec.timeDuration)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
-          {/* Courses Card */}
-          <div className="right-[1rem] top-[60px] mx-auto hidden min-h-[600px] w-1/3 max-w-[410px] translate-y-24 md:translate-y-0 lg:absolute  lg:block">
-            <CourseDetailsCard
-              course={response?.data?.courseDetails}
-              setConfirmationModal={setConfirmationModal}
-              handleBuyCourse={handleBuyCourse}
-            />
-          </div>
-        </div>
+        ))}
       </div>
-      <div className="mx-auto box-content px-4 text-start text-richblack-5 lg:w-[1260px]">
-        <div className="mx-auto max-w-maxContentTab lg:mx-0 xl:max-w-[810px]">
-          {/* What will you learn section */}
-          <div className="my-8 border border-richblack-600 p-8">
-            <p className="text-3xl font-semibold">What you'll learn</p>
-            <div className="mt-5">
-              <ReactMarkdown>{whatYouWillLearn}</ReactMarkdown>
-            </div>
-          </div>
-
-          {/* Course Content Section */}
-          <div className="max-w-[830px] ">
-            <div className="flex flex-col gap-3">
-              <p className="text-[28px] font-semibold">Course Content</p>
-              <div className="flex flex-wrap justify-between gap-2">
-                <div className="flex gap-2">
-                  <span>
-                    {courseContent.length} {`section(s)`}
-                  </span>
-                  <span>
-                    {totalNoOfLectures} {`lecture(s)`}
-                  </span>
-                  <span>{response.data?.totalDuration} total length</span>
-                </div>
-                <div>
-                  <button
-                    className="text-yellow-25"
-                    onClick={() => setIsActive([])}
-                  >
-                    Collapse all sections
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Course Details Accordion */}
-            <div className="py-4">
-              {courseContent?.map((course, index) => (
-                <CourseAccordionBar
-                  course={course}
-                  key={index}
-                  isActive={isActive}
-                  handleActive={handleActive}
-                />
-              ))}
-            </div>
-
-            {/* Author Details */}
-            <div className="mb-12 py-4">
-              <p className="text-[28px] font-semibold">Author</p>
-              <div className="flex items-center gap-4 py-4">
-                <img
-                  src={
-                    instructor.image
-                      ? instructor.image
-                      : `https://api.dicebear.com/5.x/initials/svg?seed=${instructor.firstName} ${instructor.lastName}`
-                  }
-                  alt="Author"
-                  className="h-14 w-14 rounded-full object-cover"
-                />
-                <p className="text-lg">{`${instructor.firstName} ${instructor.lastName}`}</p>
-              </div>
-              <p className="text-richblack-50">
-                {instructor?.additionalDetails?.about}
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-      <Footer />
-      {confirmationModal && <ConfirmationModal modalData={confirmationModal} />}
-    </>
+    </div>
   )
 }
 
-export default CourseDetails
+export default function CourseDetails() {
+  const { courseId } = useParams()
+  const dispatch = useDispatch()
+  const navigate = useNavigate()
+  const { user } = useSelector((state) => state.profile)
+  const { token } = useSelector((state) => state.auth)
+  const { cart } = useSelector((state) => state.cart)
+  const { paymentLoading } = useSelector((state) => state.course)
+  const [state, setState] = useState({ loading: true, data: null, error: null })
+  const [modal, setModal] = useState(null)
+
+  const load = useCallback(async () => {
+    setState({ loading: true, data: null, error: null })
+    try {
+      setState({ loading: false, data: await fetchCourseDetails(courseId), error: null })
+    } catch (e) {
+      setState({ loading: false, data: null, error: errorMessage(e, "Course not found") })
+    }
+  }, [courseId])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  const course = state.data?.courseDetails
+  const lectures = useMemo(
+    () => course?.courseContent?.reduce((n, s) => n + s.subSection.length, 0) || 0,
+    [course]
+  )
+
+  if (state.loading) return <PageLoader label="Loading course…" />
+  if (state.error) {
+    return (
+      <div className="container-x py-20">
+        <ErrorState message={state.error} onRetry={load} />
+      </div>
+    )
+  }
+
+  const rating = avgRating(course.ratingAndReviews)
+  const isOwner = user?._id === course.instructor?._id
+  const isEnrolled = Boolean(user && course.studentsEnroled?.includes(user._id))
+  const isInstructor = user?.accountType === ACCOUNT_TYPE.INSTRUCTOR
+  const inCart = cart.some((c) => c._id === course._id)
+  const wishlisted = user?.wishlist?.some((id) => (id?._id || id) === course._id)
+  const firstLecture = course.courseContent?.[0]?.subSection?.[0]
+  const playerUrl = firstLecture
+    ? `/view-course/${course._id}/section/${course.courseContent[0]._id}/sub-section/${firstLecture._id}`
+    : null
+
+  const requireLogin = (action) =>
+    setModal({
+      text1: "Log in to continue",
+      text2: `You need a student account to ${action}.`,
+      btn1Text: "Log in",
+      btn2Text: "Cancel",
+      btn1Handler: () => navigate(`/login?redirect=/courses/${course._id}`),
+      btn2Handler: () => setModal(null),
+    })
+
+  const handleBuy = () => {
+    if (!token) return requireLogin("enroll")
+    if (isInstructor) return toast.error("Instructors can't purchase courses. Use a student account.")
+    buyCourse([course._id], user, navigate, dispatch)
+  }
+
+  const handleCart = () => {
+    if (!token) return requireLogin("add courses to your cart")
+    if (isInstructor) return toast.error("Instructors can't purchase courses.")
+    if (inCart) return navigate("/dashboard/cart")
+    dispatch(addToCart(course))
+    toast.success("Added to cart")
+  }
+
+  const share = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href)
+      toast.success("Link copied")
+    } catch {
+      toast.error("Could not copy link")
+    }
+  }
+
+  const PurchaseCard = (
+    <div className="card overflow-hidden bg-ink-900/95">
+      <img src={course.thumbnail} alt="" className="aspect-video w-full object-cover" />
+      <div className="space-y-4 p-6">
+        <p className="font-display text-3xl font-extrabold text-white">{formatPrice(course.price)}</p>
+        {isOwner ? (
+          <Link to={`/dashboard/edit-course/${course._id}`} className="btn-primary w-full py-3">
+            Edit your course
+          </Link>
+        ) : isEnrolled ? (
+          <Link to={playerUrl || "/dashboard/enrolled-courses"} className="btn-primary w-full py-3">
+            <FiPlayCircle /> Go to course
+          </Link>
+        ) : (
+          <>
+            <button onClick={handleBuy} disabled={paymentLoading} className="btn-primary w-full py-3">
+              {course.price ? "Buy now" : "Enroll for free"}
+            </button>
+            {course.price > 0 && (
+              <button onClick={handleCart} className="btn-secondary w-full">
+                {inCart ? "Go to cart" : "Add to cart"}
+              </button>
+            )}
+          </>
+        )}
+        <div className="flex gap-2">
+          {user?.accountType === ACCOUNT_TYPE.STUDENT && !isEnrolled && (
+            <button onClick={() => dispatch(toggleWishlist(course._id))} className="btn-ghost btn-sm flex-1">
+              <FiHeart className={wishlisted ? "fill-rose-400 text-rose-400" : ""} />
+              {wishlisted ? "Wishlisted" : "Wishlist"}
+            </button>
+          )}
+          <button onClick={share} className="btn-ghost btn-sm flex-1">
+            <FiShare2 /> Share
+          </button>
+        </div>
+        <ul className="space-y-2 border-t border-ink-700 pt-4 text-sm text-ink-300">
+          <li className="flex items-center gap-2"><FiClock /> {state.data.totalDuration} of video</li>
+          <li className="flex items-center gap-2"><FiLayers /> {lectures} lectures</li>
+          <li className="flex items-center gap-2"><HiSparkles className="text-brand-300" /> AI tutor & practice quizzes</li>
+          <li className="flex items-center gap-2"><FiGlobe /> {course.language || "English"}</li>
+        </ul>
+      </div>
+    </div>
+  )
+
+  return (
+    <>
+      <section className="relative overflow-hidden border-b border-ink-800 bg-ink-900">
+        <div className="aurora pointer-events-none absolute inset-0 opacity-70" />
+        <div className="container-x relative grid gap-10 py-12 lg:grid-cols-[1fr_380px]">
+          <div className="animate-fade-up space-y-5">
+            <p className="text-sm text-ink-400">
+              <Link to="/catalog" className="hover:text-white">Catalog</Link>
+              {course.category && <> / <span className="text-brand-300">{course.category.name}</span></>}
+            </p>
+            <h1 className="text-3xl font-extrabold leading-tight sm:text-4xl">{course.courseName}</h1>
+            <p className="max-w-3xl text-lg leading-8 text-ink-300">{course.courseDescription}</p>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-ink-300">
+              {course.ratingAndReviews?.length > 0 ? (
+                <span className="flex items-center gap-2">
+                  <span className="font-semibold text-amber-400">{rating}</span>
+                  <RatingStars rating={rating} />
+                  ({course.ratingAndReviews.length} reviews)
+                </span>
+              ) : (
+                <span className="chip border-brand-500/30 bg-brand-500/10 text-brand-200">New course</span>
+              )}
+              <span className="flex items-center gap-1.5"><FiUsers /> {course.studentsEnroled?.length || 0} students</span>
+              {course.level && <span className="chip">{course.level}</span>}
+            </div>
+            <p className="text-sm text-ink-300">
+              Created by{" "}
+              <span className="font-semibold text-white">
+                {course.instructor?.firstName} {course.instructor?.lastName}
+              </span>
+              {course.createdAt && <> · Updated {formattedDate(course.updatedAt || course.createdAt)}</>}
+            </p>
+          </div>
+          <div className="lg:hidden">{PurchaseCard}</div>
+        </div>
+      </section>
+
+      <div className="container-x grid gap-10 py-12 lg:grid-cols-[1fr_380px]">
+        <div className="min-w-0 space-y-12">
+          <section className="card p-6 sm:p-8">
+            <h2 className="mb-4 text-2xl font-bold">What you'll learn</h2>
+            <div className="prose-sb [&_li::marker]:text-mint-400">
+              <ReactMarkdown>{course.whatYouWillLearn || ""}</ReactMarkdown>
+            </div>
+          </section>
+
+          <section>
+            <h2 className="text-2xl font-bold">Course content</h2>
+            <p className="mt-1 text-sm text-ink-400">
+              {course.courseContent.length} sections · {lectures} lectures · {state.data.totalDuration} total
+            </p>
+            <div className="mt-4">
+              {course.courseContent.length ? (
+                <Curriculum sections={course.courseContent} />
+              ) : (
+                <p className="text-sm text-ink-400">Curriculum coming soon.</p>
+              )}
+            </div>
+          </section>
+
+          {course.instructions?.length > 0 && (
+            <section>
+              <h2 className="mb-4 text-2xl font-bold">Requirements</h2>
+              <ul className="space-y-2">
+                {course.instructions.map((ins, i) => (
+                  <li key={i} className="flex gap-3 text-ink-200">
+                    <FiCheck className="mt-1 shrink-0 text-mint-400" /> {ins}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          <section>
+            <h2 className="mb-4 text-2xl font-bold">Your instructor</h2>
+            <div className="card flex flex-col gap-4 p-6 sm:flex-row">
+              <img
+                src={
+                  course.instructor?.image ||
+                  `https://api.dicebear.com/7.x/initials/svg?backgroundColor=7262f5&seed=${course.instructor?.firstName} ${course.instructor?.lastName}`
+                }
+                alt=""
+                className="h-16 w-16 rounded-2xl object-cover"
+              />
+              <div>
+                <p className="text-lg font-semibold text-white">
+                  {course.instructor?.firstName} {course.instructor?.lastName}
+                </p>
+                <p className="mt-2 text-sm leading-6 text-ink-300">
+                  {course.instructor?.additionalDetails?.about || "Instructor at SkillBridge."}
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {course.ratingAndReviews?.length > 0 && (
+            <section>
+              <h2 className="mb-4 text-2xl font-bold">Student reviews</h2>
+              <div className="grid gap-4 sm:grid-cols-2">
+                {course.ratingAndReviews.map((r) => (
+                  <div key={r._id} className="card p-5">
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={
+                          r.user?.image ||
+                          `https://api.dicebear.com/7.x/initials/svg?backgroundColor=7262f5&seed=${r.user?.firstName}`
+                        }
+                        alt=""
+                        className="h-9 w-9 rounded-full object-cover"
+                      />
+                      <div>
+                        <p className="text-sm font-semibold text-white">
+                          {r.user?.firstName} {r.user?.lastName}
+                        </p>
+                        <RatingStars rating={r.rating} size={12} />
+                      </div>
+                    </div>
+                    <p className="mt-3 text-sm leading-6 text-ink-200">{r.review}</p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+        <div className="hidden lg:block">
+          <div className="sticky top-24">{PurchaseCard}</div>
+        </div>
+      </div>
+
+      <Footer />
+      <ConfirmationModal modalData={modal} />
+    </>
+  )
+}

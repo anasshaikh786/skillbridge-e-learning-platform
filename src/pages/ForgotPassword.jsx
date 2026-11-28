@@ -1,70 +1,68 @@
 import { useState } from "react"
-import { BiArrowBack } from "react-icons/bi"
+import { FiArrowLeft, FiMail } from "react-icons/fi"
 import { useDispatch, useSelector } from "react-redux"
 import { Link } from "react-router-dom"
 
+import AuthLayout from "../components/core/Auth/AuthLayout"
+import { InlineSpinner } from "../components/ui"
 import { getPasswordResetToken } from "../services/operations/authAPI"
 
-function ForgotPassword() {
-  const [email, setEmail] = useState("")
-  const [emailSent, setEmailSent] = useState(false)
+export default function ForgotPassword() {
   const dispatch = useDispatch()
   const { loading } = useSelector((state) => state.auth)
+  const [email, setEmail] = useState("")
+  const [sent, setSent] = useState(false)
+  const [error, setError] = useState("")
 
-  const handleOnSubmit = (e) => {
+  const onSubmit = async (e) => {
     e.preventDefault()
-    dispatch(getPasswordResetToken(email, setEmailSent))
+    setError("")
+    const res = await dispatch(getPasswordResetToken(email.trim()))
+    if (res.ok) setSent(true)
+    else setError(res.message)
   }
 
   return (
-    <div className="grid min-h-[calc(100vh-3.5rem)] place-items-center">
-      {loading ? (
-        <div className="spinner"></div>
-      ) : (
-        <div className="max-w-[500px] p-4 lg:p-8">
-          <h1 className="text-[1.875rem] font-semibold leading-[2.375rem] text-richblack-5">
-            {!emailSent ? "Reset your password" : "Check email"}
-          </h1>
-          <p className="my-4 text-[1.125rem] leading-[1.625rem] text-richblack-100">
-            {!emailSent
-              ? "Have no fear. We'll email you instructions to reset your password. If you dont have access to your email we can try account recovery"
-              : `We have sent the reset email to ${email}`}
-          </p>
-          <form onSubmit={handleOnSubmit}>
-            {!emailSent && (
-              <label className="w-full">
-                <p className="mb-1 text-[0.875rem] leading-[1.375rem] text-richblack-5">
-                  Email Address <sup className="text-pink-200">*</sup>
-                </p>
-                <input
-                  required
-                  type="email"
-                  name="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Enter email address"
-                  className="form-style w-full"
-                />
-              </label>
-            )}
-            <button
-              type="submit"
-              className="mt-6 w-full rounded-[8px] bg-yellow-50 py-[12px] px-[12px] font-medium text-richblack-900"
-            >
-              {!emailSent ? "Sumbit" : "Resend Email"}
-            </button>
-          </form>
-          <div className="mt-6 flex items-center justify-between">
-            <Link to="/login">
-              <p className="flex items-center gap-x-2 text-richblack-5">
-                <BiArrowBack /> Back To Login
-              </p>
-            </Link>
+    <AuthLayout
+      title={sent ? "Check your inbox" : "Reset your password"}
+      subtitle={
+        sent
+          ? `If an account exists for ${email}, you'll get a reset link in a minute. It's valid for 1 hour.`
+          : "Enter your account email and we'll send you a reset link."
+      }
+    >
+      {sent ? (
+        <div className="space-y-4">
+          <div className="grid place-items-center rounded-xl border border-ink-700 bg-ink-850 py-8 text-4xl text-brand-300">
+            <FiMail />
           </div>
+          <button onClick={onSubmit} disabled={loading} className="btn-secondary w-full">
+            {loading ? <InlineSpinner /> : "Resend email"}
+          </button>
         </div>
+      ) : (
+        <form onSubmit={onSubmit} className="space-y-4">
+          <div>
+            <label htmlFor="email" className="label">Email</label>
+            <input
+              id="email"
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
+              className="input"
+            />
+          </div>
+          {error && <p className="field-error">{error}</p>}
+          <button type="submit" disabled={loading} className="btn-primary w-full py-3">
+            {loading ? <InlineSpinner /> : "Send reset link"}
+          </button>
+        </form>
       )}
-    </div>
+      <Link to="/login" className="mt-6 inline-flex items-center gap-1.5 text-sm text-ink-300 hover:text-white">
+        <FiArrowLeft /> Back to login
+      </Link>
+    </AuthLayout>
   )
 }
-
-export default ForgotPassword

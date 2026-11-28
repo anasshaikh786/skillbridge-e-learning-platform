@@ -1,98 +1,82 @@
-// Importing required modules
-const jwt = require("jsonwebtoken");
-const dotenv = require("dotenv");
-const User = require("../models/User");
-// Configuring dotenv to load environment variables from .env file
-dotenv.config();
+const jwt = require("jsonwebtoken")
+const User = require("../models/User")
 
-// This function is used as middleware to authenticate user requests
+const extractToken = (req) => {
+  // Prefer the Authorization header (what the SPA sends); fall back to cookie/body
+  const header = req.header("Authorization")
+  if (header && header.startsWith("Bearer ")) return header.slice(7).trim()
+  return req.cookies?.token || req.body?.token || null
+}
+
+// Verifies the JWT and loads the user's current role from the DB
 exports.auth = async (req, res, next) => {
-	try {
-		// Extracting JWT from request cookies, body or header
-		const token =
-			req.cookies.token ||
-			req.body.token ||
-			req.header("Authorization")?.replace("Bearer ", "");
+  const token = extractToken(req)
+  if (!token) {
+    return res
+      .status(401)
+      .json({ success: false, message: "Please log in to continue" })
+  }
 
-		// If JWT is missing, return 401 Unauthorized response
-		if (!token) {
-			return res.status(401).json({ success: false, message: `Token Missing` });
-		}
+  let decoded
+  try {
+    decoded = jwt.verify(token, process.env.JWT_SECRET)
+  } catch (error) {
+    return res.status(401).json({
+      success: false,
+      message: "Your session has expired. Please log in again.",
+    })
+  }
 
-		try {
-			// Verifying the JWT using the secret key stored in environment variables
-			const decode = await jwt.verify(token, process.env.JWT_SECRET);
-			console.log(decode);
-			// Storing the decoded JWT payload in the request object for further use
-			req.user = decode;
-		} catch (error) {
-			// If JWT verification fails, return 401 Unauthorized response
-			return res
-				.status(401)
-				.json({ success: false, message: "token is invalid" });
-		}
+  try {
+    const user = await User.findById(decoded.id).select("accountType email")
+    if (!user) {
+      return res
+        .status(401)
+        .json({ success: false, message: "Account no longer exists" })
+    }
+    req.user = {
+      id: user._id.toString(),
+      email: user.email,
+      accountType: user.accountType,
+    }
+    next()
+  } catch (error) {
+    return res
+      .status(500)
+      .json({ success: false, message: "Could not validate session" })
+  }
+}
 
-		// If JWT is valid, move on to the next middleware or request handler
-		next();
-	} catch (error) {
-		// If there is an error during the authentication process, return 401 Unauthorized response
-		return res.status(401).json({
-			success: false,
-			message: `Something Went Wrong While Validating the Token`,
-		});
-	}
-};
-exports.isStudent = async (req, res, next) => {
-	try {
-		const userDetails = await User.findOne({ email: req.user.email });
+// Optional auth: attaches req.user when a valid token is present, never blocks
+exports.optionalAuth = async (req, res, next) => {
+  const token = extractToken(req)
+  if (!token) return next()
+  try {
+    const decoded = jwt.verify(token, process.env.JWT_SECRET)
+    const user = await User.findById(decoded.id).select("accountType email")
+    if (user) {
+      req.user = {
+        id: user._id.toString(),
+        email: user.email,
+        accountType: user.accountType,
+      }
+    }
+  } catch (error) {
+    // ignore invalid tokens for optional routes
+  }
+  next()
+}
 
-		if (userDetails.accountType !== "Student") {
-			return res.status(401).json({
-				success: false,
-				message: "This is a Protected Route for Students",
-			});
-		}
-		next();
-	} catch (error) {
-		return res
-			.status(500)
-			.json({ success: false, message: `User Role Can't be Verified` });
-	}
-};
-exports.isAdmin = async (req, res, next) => {
-	try {
-		const userDetails = await User.findOne({ email: req.user.email });
+const requireRole = (role) => (req, res, next) => {
+  if (req.user?.accountType !== role) {
+    return res.status(403).json({
+      success: false,
+      message: `This is a protected route for ${role}s`,
+    })
+  }
+  next()
+}
 
-		if (userDetails.accountType !== "Admin") {
-			return res.status(401).json({
-				success: false,
-				message: "This is a Protected Route for Admin",
-			});
-		}
-		next();
-	} catch (error) {
-		return res
-			.status(500)
-			.json({ success: false, message: `User Role Can't be Verified` });
-	}
-};
-exports.isInstructor = async (req, res, next) => {
-	try {
-		const userDetails = await User.findOne({ email: req.user.email });
-		console.log(userDetails);
-
-		console.log(userDetails.accountType);
-
-		if (userDetails.accountType !== "Instructor") {
-			return res.status(401).json({
-				success: false,
-				message: "This is a Protected Route for Instructor",
-			});
-		}
-		next();
-	} catch (error) {
-		return res
-			.status(500)
-			.json({ success: false, message: `User Role Can't be Verified` });
-	}
-};
+exports.isStudent = requireRole("Student")
+exports.isInstructor = requireRole("Instructor")
+exports.isAdmin = requireRole("Admin")

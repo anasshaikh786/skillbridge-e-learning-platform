@@ -1,189 +1,137 @@
 import { toast } from "react-hot-toast"
 
-import { setLoading, setToken } from "../../slices/authSlice"
+import { setLoading, setSignupData, setToken } from "../../slices/authSlice"
 import { resetCart } from "../../slices/cartSlice"
 import { setUser } from "../../slices/profileSlice"
-import { apiConnector } from "../apiConnector"
+import { apiConnector, errorMessage } from "../apiConnector"
 import { endpoints } from "../apis"
 
-const {
-  SENDOTP_API,
-  SIGNUP_API,
-  LOGIN_API,
-  RESETPASSTOKEN_API,
-  RESETPASSWORD_API,
-} = endpoints
+const { SENDOTP_API, SIGNUP_API, LOGIN_API, RESETPASSTOKEN_API, RESETPASSWORD_API } =
+  endpoints
 
-export function sendOtp(email, navigate) {
+const landingPath = (user) =>
+  user?.accountType === "Instructor" ? "/dashboard/instructor" : "/dashboard/enrolled-courses"
+
+/**
+ * Request a verification code. Resolves to
+ * { ok: true, expiresIn, resendAfter } or { ok: false, message, retryAfter }.
+ */
+export function sendOtp(email) {
   return async (dispatch) => {
-    const toastId = toast.loading("Loading...")
     dispatch(setLoading(true))
     try {
-      const response = await apiConnector("POST", SENDOTP_API, {
-        email,
-        checkUserPresent: true,
-      })
-      console.log("SENDOTP API RESPONSE............", response)
-
-      console.log(response.data.success)
-
-      if (!response.data.success) {
-        throw new Error(response.data.message)
-      }
-
-      toast.success("OTP Sent Successfully")
-      if (navigate) {
-        navigate("/verify-email")
-      }
+      const { data } = await apiConnector("POST", SENDOTP_API, { email })
+      if (!data.success) throw new Error(data.message)
+      return { ok: true, expiresIn: data.expiresIn, resendAfter: data.resendAfter }
     } catch (error) {
-      console.log("SENDOTP API ERROR............", error)
-      toast.error(
-        error.response?.data?.message ||
-          error.response?.data?.error ||
-          "Could Not Send OTP"
-      )
+      return {
+        ok: false,
+        message: errorMessage(error, "Could not send the verification code"),
+        retryAfter: error.response?.data?.retryAfter,
+      }
+    } finally {
+      dispatch(setLoading(false))
     }
-    dispatch(setLoading(false))
-    toast.dismiss(toastId)
   }
 }
 
-export function signUp(
-  accountType,
-  firstName,
-  lastName,
-  email,
-  password,
-  confirmPassword,
-  otp,
-  navigate
-) {
+/**
+ * Verify OTP + create the account. The server logs the user in on success.
+ * Resolves to { ok: true } or { ok: false, message, code, attemptsLeft }.
+ */
+export function signUp(signupData, otp, navigate) {
   return async (dispatch) => {
-    const toastId = toast.loading("Loading...")
     dispatch(setLoading(true))
     try {
-      const response = await apiConnector("POST", SIGNUP_API, {
-        accountType,
-        firstName,
-        lastName,
-        email,
-        password,
-        confirmPassword,
-        otp,
-      })
-
-      console.log("SIGNUP API RESPONSE............", response)
-
-      if (!response.data.success) {
-        throw new Error(response.data.message)
-      }
-      toast.success("Signup Successful")
-      navigate("/login")
+      const { data } = await apiConnector("POST", SIGNUP_API, { ...signupData, otp })
+      if (!data.success) throw new Error(data.message)
+      dispatch(setToken(data.token))
+      dispatch(setUser(data.user))
+      dispatch(setSignupData(null))
+      toast.success(`Welcome to SkillBridge, ${data.user.firstName}!`)
+      navigate(landingPath(data.user), { replace: true })
+      return { ok: true }
     } catch (error) {
-      console.log("SIGNUP API ERROR............", error)
-      toast.error("Signup Failed")
-      navigate("/signup")
+      return {
+        ok: false,
+        message: errorMessage(error, "Signup failed"),
+        code: error.response?.data?.code,
+        attemptsLeft: error.response?.data?.attemptsLeft,
+      }
+    } finally {
+      dispatch(setLoading(false))
     }
-    dispatch(setLoading(false))
-    toast.dismiss(toastId)
   }
 }
 
-export function login(email, password, navigate) {
+export function login(email, password, navigate, redirectTo) {
   return async (dispatch) => {
-    const toastId = toast.loading("Loading...")
     dispatch(setLoading(true))
     try {
-      const response = await apiConnector("POST", LOGIN_API, {
-        email,
-        password,
-      })
-
-      console.log("LOGIN API RESPONSE............", response)
-
-      if (!response.data.success) {
-        throw new Error(response.data.message)
-      }
-
-      toast.success("Login Successful")
-      dispatch(setToken(response.data.token))
-      const userImage = response.data?.user?.image
-        ? response.data.user.image
-        : `https://api.dicebear.com/5.x/initials/svg?seed=${response.data.user.firstName} ${response.data.user.lastName}`
-      dispatch(setUser({ ...response.data.user, image: userImage }))
-      localStorage.setItem("token", JSON.stringify(response.data.token))
-      navigate("/dashboard/my-profile")
+      const { data } = await apiConnector("POST", LOGIN_API, { email, password })
+      if (!data.success) throw new Error(data.message)
+      dispatch(setToken(data.token))
+      dispatch(setUser(data.user))
+      toast.success(`Welcome back, ${data.user.firstName}!`)
+      navigate(redirectTo || landingPath(data.user), { replace: true })
+      return { ok: true }
     } catch (error) {
-      console.log("LOGIN API ERROR............", error)
-      toast.error("Login Failed")
+      return { ok: false, message: errorMessage(error, "Login failed") }
+    } finally {
+      dispatch(setLoading(false))
     }
-    dispatch(setLoading(false))
-    toast.dismiss(toastId)
   }
 }
 
-export function getPasswordResetToken(email, setEmailSent) {
+export function getPasswordResetToken(email) {
   return async (dispatch) => {
-    const toastId = toast.loading("Loading...")
     dispatch(setLoading(true))
     try {
-      const response = await apiConnector("POST", RESETPASSTOKEN_API, {
-        email,
-      })
-
-      console.log("RESETPASSTOKEN RESPONSE............", response)
-
-      if (!response.data.success) {
-        throw new Error(response.data.message)
-      }
-
-      toast.success("Reset Email Sent")
-      setEmailSent(true)
+      const { data } = await apiConnector("POST", RESETPASSTOKEN_API, { email })
+      if (!data.success) throw new Error(data.message)
+      return { ok: true }
     } catch (error) {
-      console.log("RESETPASSTOKEN ERROR............", error)
-      toast.error("Failed To Send Reset Email")
+      return { ok: false, message: errorMessage(error, "Could not send reset email") }
+    } finally {
+      dispatch(setLoading(false))
     }
-    toast.dismiss(toastId)
-    dispatch(setLoading(false))
   }
 }
 
 export function resetPassword(password, confirmPassword, token, navigate) {
   return async (dispatch) => {
-    const toastId = toast.loading("Loading...")
     dispatch(setLoading(true))
     try {
-      const response = await apiConnector("POST", RESETPASSWORD_API, {
+      const { data } = await apiConnector("POST", RESETPASSWORD_API, {
         password,
         confirmPassword,
         token,
       })
-
-      console.log("RESETPASSWORD RESPONSE............", response)
-
-      if (!response.data.success) {
-        throw new Error(response.data.message)
-      }
-
-      toast.success("Password Reset Successfully")
+      if (!data.success) throw new Error(data.message)
+      toast.success("Password updated. Please log in.")
       navigate("/login")
+      return { ok: true }
     } catch (error) {
-      console.log("RESETPASSWORD ERROR............", error)
-      toast.error("Failed To Reset Password")
+      return { ok: false, message: errorMessage(error, "Could not reset password") }
+    } finally {
+      dispatch(setLoading(false))
     }
-    toast.dismiss(toastId)
-    dispatch(setLoading(false))
+  }
+}
+
+// Clear all client-side session state (no navigation / toast)
+export function clearSession() {
+  return (dispatch) => {
+    dispatch(setToken(null))
+    dispatch(setUser(null))
+    dispatch(resetCart())
   }
 }
 
 export function logout(navigate) {
   return (dispatch) => {
-    dispatch(setToken(null))
-    dispatch(setUser(null))
-    dispatch(resetCart())
-    localStorage.removeItem("token")
-    localStorage.removeItem("user")
-    toast.success("Logged Out")
+    dispatch(clearSession())
+    toast.success("Logged out")
     navigate("/")
   }
 }

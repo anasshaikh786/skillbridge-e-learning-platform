@@ -6,13 +6,20 @@ const mongoose = require("mongoose")
 exports.createRating = async (req, res) => {
   try {
     const userId = req.user.id
-    const { rating, review, courseId } = req.body
+    const { review, courseId } = req.body
+    const rating = Number(req.body.rating)
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5 || !review?.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please give a rating from 1 to 5 and a short review',
+      })
+    }
 
     // Check if the user is enrolled in the course
 
     const courseDetails = await Course.findOne({
       _id: courseId,
-      studentsEnroled: { $elemMatch: { $eq: userId } },
+      studentsEnroled: userId,
     })
 
     if (!courseDetails) {
@@ -49,7 +56,6 @@ exports.createRating = async (req, res) => {
         ratingAndReviews: ratingReview,
       },
     })
-    await courseDetails.save()
 
     return res.status(201).json({
       success: true,
@@ -69,7 +75,7 @@ exports.createRating = async (req, res) => {
 // Get the average rating for a course
 exports.getAverageRating = async (req, res) => {
   try {
-    const courseId = req.body.courseId
+    const courseId = req.query.courseId || req.body?.courseId
 
     // Calculate the average rating using the MongoDB aggregation pipeline
     const result = await RatingAndReview.aggregate([
@@ -109,6 +115,7 @@ exports.getAverageRating = async (req, res) => {
 exports.getAllRatingReview = async (req, res) => {
   try {
     const allReviews = await RatingAndReview.find({})
+      .limit(30)
       .sort({ rating: "desc" })
       .populate({
         path: "user",

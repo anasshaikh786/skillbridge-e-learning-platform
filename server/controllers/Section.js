@@ -1,133 +1,87 @@
 const Section = require("../models/Section")
 const Course = require("../models/Course")
 const SubSection = require("../models/Subsection")
-// CREATE a new section
+const { loadOwnedCourse } = require("../utils/courseAccess")
+
+const fullCourse = (courseId) =>
+  Course.findById(courseId)
+    .populate({ path: "courseContent", populate: { path: "subSection" } })
+    .populate("category", "name")
+
+// POST /course/addSection
 exports.createSection = async (req, res) => {
   try {
-    // Extract the required properties from the request body
     const { sectionName, courseId } = req.body
-
-    // Validate the input
-    if (!sectionName || !courseId) {
-      return res.status(400).json({
-        success: false,
-        message: "Missing required properties",
-      })
+    if (!sectionName?.trim()) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Section name is required" })
     }
+    const course = await loadOwnedCourse(req, res, courseId)
+    if (!course) return
 
-    // Create a new section with the given name
-    const newSection = await Section.create({ sectionName })
+    const newSection = await Section.create({ sectionName: sectionName.trim() })
+    course.courseContent.push(newSection._id)
+    await course.save()
 
-    // Add the new section to the course's content array
-    const updatedCourse = await Course.findByIdAndUpdate(
-      courseId,
-      {
-        $push: {
-          courseContent: newSection._id,
-        },
-      },
-      { new: true }
-    )
-      .populate({
-        path: "courseContent",
-        populate: {
-          path: "subSection",
-        },
-      })
-      .exec()
-
-    // Return the updated course object in the response
-    res.status(200).json({
+    return res.status(201).json({
       success: true,
-      message: "Section created successfully",
-      updatedCourse,
+      message: "Section created",
+      data: await fullCourse(courseId),
     })
   } catch (error) {
-    // Handle errors
-    res.status(500).json({
-      success: false,
-      message: "Internal server error",
-      error: error.message,
-    })
+    return res.status(500).json({ success: false, message: error.message })
   }
 }
 
-// UPDATE a section
+// POST /course/updateSection
 exports.updateSection = async (req, res) => {
   try {
     const { sectionName, sectionId, courseId } = req.body
-    const section = await Section.findByIdAndUpdate(
-      sectionId,
-      { sectionName },
-      { new: true }
-    )
-    const course = await Course.findById(courseId)
-      .populate({
-        path: "courseContent",
-        populate: {
-          path: "subSection",
-        },
-      })
-      .exec()
-    console.log(course)
-    res.status(200).json({
+    const course = await loadOwnedCourse(req, res, courseId)
+    if (!course) return
+    if (!course.courseContent.some((id) => id.toString() === sectionId)) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Section not in this course" })
+    }
+    await Section.findByIdAndUpdate(sectionId, { sectionName: sectionName?.trim() })
+    return res.status(200).json({
       success: true,
-      message: section,
-      data: course,
+      message: "Section updated",
+      data: await fullCourse(courseId),
     })
   } catch (error) {
-    console.error("Error updating section:", error)
-    res.status(500).json({
-      success: false,
-      message: "Internal server error",
-      error: error.message,
-    })
+    return res.status(500).json({ success: false, message: error.message })
   }
 }
 
-// DELETE a section
+// POST /course/deleteSection
 exports.deleteSection = async (req, res) => {
   try {
     const { sectionId, courseId } = req.body
-    await Course.findByIdAndUpdate(courseId, {
-      $pull: {
-        courseContent: sectionId,
-      },
-    })
+    const course = await loadOwnedCourse(req, res, courseId)
+    if (!course) return
+
     const section = await Section.findById(sectionId)
-    console.log(sectionId, courseId)
     if (!section) {
-      return res.status(404).json({
-        success: false,
-        message: "Section not found",
-      })
+      return res
+        .status(404)
+        .json({ success: false, message: "Section not found" })
     }
-    // Delete the associated subsections
     await SubSection.deleteMany({ _id: { $in: section.subSection } })
-
     await Section.findByIdAndDelete(sectionId)
+    course.courseContent.pull(sectionId)
+    await course.save()
 
-    // find the updated course and return it
-    const course = await Course.findById(courseId)
-      .populate({
-        path: "courseContent",
-        populate: {
-          path: "subSection",
-        },
-      })
-      .exec()
-
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       message: "Section deleted",
-      data: course,
+      data: await fullCourse(courseId),
     })
   } catch (error) {
-    console.error("Error deleting section:", error)
-    res.status(500).json({
-      success: false,
-      message: "Internal server error",
-      error: error.message,
-    })
+    return res.status(500).json({ success: false, message: error.message })
   }
 }
+
+exports.fullCourse = fullCourse

@@ -1,238 +1,253 @@
 const Profile = require("../models/Profile")
 const CourseProgress = require("../models/CourseProgress")
-
 const Course = require("../models/Course")
 const User = require("../models/User")
+const RatingAndReview = require("../models/RatingandReview")
 const { uploadImageToCloudinary } = require("../utils/imageUploader")
-const mongoose = require("mongoose")
 const { convertSecondsToDuration } = require("../utils/secToDuration")
-// Method for updating a profile
+const { totalSeconds } = require("../utils/courseAccess")
+
+const SAFE_USER = "-password -token -resetPasswordExpires"
+
+const loadUser = (id) =>
+  User.findById(id).select(SAFE_USER).populate("additionalDetails")
+
+// PUT /profile/updateProfile
 exports.updateProfile = async (req, res) => {
   try {
     const {
-      firstName = "",
-      lastName = "",
+      firstName,
+      lastName,
       dateOfBirth = "",
       about = "",
       contactNumber = "",
       gender = "",
     } = req.body
-    const id = req.user.id
+    const user = await User.findById(req.user.id)
 
-    // Find the profile by id
-    const userDetails = await User.findById(id)
-    const profile = await Profile.findById(userDetails.additionalDetails)
-
-    const user = await User.findByIdAndUpdate(id, {
-      firstName,
-      lastName,
-    })
+    if (firstName?.trim()) user.firstName = firstName.trim()
+    if (lastName?.trim()) user.lastName = lastName.trim()
     await user.save()
 
-    // Update the profile fields
-    profile.dateOfBirth = dateOfBirth
-    profile.about = about
-    profile.contactNumber = contactNumber
-    profile.gender = gender
-
-    // Save the updated profile
-    await profile.save()
-
-    // Find the updated user details
-    const updatedUserDetails = await User.findById(id)
-      .populate("additionalDetails")
-      .exec()
+    const digits = String(contactNumber).replace(/\D/g, "")
+    await Profile.findByIdAndUpdate(user.additionalDetails, {
+      dateOfBirth,
+      about,
+      gender,
+      contactNumber: digits ? Number(digits) : null,
+    })
 
     return res.json({
       success: true,
       message: "Profile updated successfully",
-      updatedUserDetails,
+      updatedUserDetails: await loadUser(req.user.id),
     })
   } catch (error) {
-    console.log(error)
-    return res.status(500).json({
-      success: false,
-      error: error.message,
-    })
+    console.error(error)
+    return res.status(500).json({ success: false, message: error.message })
   }
 }
 
+// DELETE /profile/deleteProfile
 exports.deleteAccount = async (req, res) => {
   try {
     const id = req.user.id
-    console.log(id)
-    const user = await User.findById({ _id: id })
+    const user = await User.findById(id)
     if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: "User not found",
+      return res.status(404).json({ success: false, message: "User not found" })
+    }
+    if (user.accountType === "Instructor") {
+      const published = await Course.countDocuments({
+        instructor: id,
+        studentsEnroled: { $exists: true, $ne: [] },
       })
+      if (published > 0) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "You have courses with enrolled students. Please contact support to transfer or archive them first.",
+        })
+      }
     }
-    // Delete Assosiated Profile with the User
-    await Profile.findByIdAndDelete({
-      _id: new mongoose.Types.ObjectId(user.additionalDetails),
-    })
-    for (const courseId of user.courses) {
-      await Course.findByIdAndUpdate(
-        courseId,
-        { $pull: { studentsEnroled: id } },
-        { new: true }
-      )
-    }
-    // Now Delete User
-    await User.findByIdAndDelete({ _id: id })
-    res.status(200).json({
-      success: true,
-      message: "User deleted successfully",
-    })
-    await CourseProgress.deleteMany({ userId: id })
+
+    await Promise.all([
+      Profile.findByIdAndDelete(user.additionalDetails),
+      Course.updateMany({ studentsEnroled: id }, { $pull: { studentsEnroled: id } }),
+      CourseProgress.deleteMany({ userId: id }),
+    ])
+    await User.findByIdAndDelete(id)
+
+    return res
+      .status(200)
+      .json({ success: true, message: "Account deleted successfully" })
   } catch (error) {
-    console.log(error)
-    res
+    console.error(error)
+    return res
       .status(500)
-      .json({ success: false, message: "User Cannot be deleted successfully" })
+      .json({ success: false, message: "Account could not be deleted" })
   }
 }
 
+// GET /profile/getUserDetails
 exports.getAllUserDetails = async (req, res) => {
   try {
-    const id = req.user.id
-    const userDetails = await User.findById(id)
-      .populate("additionalDetails")
-      .exec()
-    console.log(userDetails)
-    res.status(200).json({
-      success: true,
-      message: "User Data fetched successfully",
-      data: userDetails,
-    })
+    const userDetails = await loadUser(req.user.id)
+    return res.status(200).json({ success: true, data: userDetails })
   } catch (error) {
-    return res.status(500).json({
-      success: false,
-      message: error.message,
-    })
+    return res.status(500).json({ success: false, message: error.message })
   }
 }
 
+// PUT /profile/updateDisplayPicture
 exports.updateDisplayPicture = async (req, res) => {
   try {
-    const displayPicture = req.files.displayPicture
-    const userId = req.user.id
+    const displayPicture = req.files?.displayPicture
+    if (!displayPicture) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Please choose an image" })
+    }
     const image = await uploadImageToCloudinary(
       displayPicture,
       process.env.FOLDER_NAME,
       1000,
       1000
     )
-    console.log(image)
-    const updatedProfile = await User.findByIdAndUpdate(
-      { _id: userId },
-      { image: image.secure_url },
-      { new: true }
-    )
-    res.send({
+    await User.findByIdAndUpdate(req.user.id, { image: image.secure_url })
+    return res.send({
       success: true,
-      message: `Image Updated successfully`,
-      data: updatedProfile,
+      message: "Image updated successfully",
+      data: await loadUser(req.user.id),
     })
   } catch (error) {
-    return res.status(500).json({
-      success: false,
-      message: error.message,
-    })
+    return res.status(500).json({ success: false, message: error.message })
   }
 }
 
+// GET /profile/getEnrolledCourses
 exports.getEnrolledCourses = async (req, res) => {
   try {
     const userId = req.user.id
-    let userDetails = await User.findOne({
-      _id: userId,
-    })
+    const user = await User.findById(userId)
       .populate({
         path: "courses",
-        populate: {
-          path: "courseContent",
-          populate: {
-            path: "subSection",
-          },
-        },
+        populate: [
+          { path: "courseContent", populate: { path: "subSection", select: "-videoUrl -notes" } },
+          { path: "instructor", select: "firstName lastName" },
+        ],
       })
-      .exec()
-    userDetails = userDetails.toObject()
-    var SubsectionLength = 0
-    for (var i = 0; i < userDetails.courses.length; i++) {
-      let totalDurationInSeconds = 0
-      SubsectionLength = 0
-      for (var j = 0; j < userDetails.courses[i].courseContent.length; j++) {
-        totalDurationInSeconds += userDetails.courses[i].courseContent[
-          j
-        ].subSection.reduce((acc, curr) => acc + parseInt(curr.timeDuration), 0)
-        userDetails.courses[i].totalDuration = convertSecondsToDuration(
-          totalDurationInSeconds
-        )
-        SubsectionLength +=
-          userDetails.courses[i].courseContent[j].subSection.length
-      }
-      let courseProgressCount = await CourseProgress.findOne({
-        courseID: userDetails.courses[i]._id,
-        userId: userId,
-      })
-      courseProgressCount = courseProgressCount?.completedVideos.length
-      if (SubsectionLength === 0) {
-        userDetails.courses[i].progressPercentage = 100
-      } else {
-        // To make it up to 2 decimal point
-        const multiplier = Math.pow(10, 2)
-        userDetails.courses[i].progressPercentage =
-          Math.round(
-            (courseProgressCount / SubsectionLength) * 100 * multiplier
-          ) / multiplier
-      }
+      .lean()
+
+    if (!user) {
+      return res.status(404).json({ success: false, message: "User not found" })
     }
 
-    if (!userDetails) {
-      return res.status(400).json({
-        success: false,
-        message: `Could not find user with id: ${userDetails}`,
-      })
-    }
-    return res.status(200).json({
-      success: true,
-      data: userDetails.courses,
+    const progressDocs = await CourseProgress.find({ userId }).lean()
+    const progressMap = new Map(
+      progressDocs.map((p) => [p.courseID?.toString(), p.completedVideos.length])
+    )
+
+    const courses = (user.courses || []).filter(Boolean).map((course) => {
+      const lectures = course.courseContent.reduce(
+        (n, s) => n + (s.subSection?.length || 0),
+        0
+      )
+      const completed = progressMap.get(course._id.toString()) || 0
+      return {
+        ...course,
+        totalDuration: convertSecondsToDuration(totalSeconds(course.courseContent)),
+        totalLectures: lectures,
+        completedLectures: completed,
+        progressPercentage: lectures
+          ? Math.round((completed / lectures) * 10000) / 100
+          : 0,
+      }
     })
+
+    return res.status(200).json({ success: true, data: courses })
   } catch (error) {
-    return res.status(500).json({
-      success: false,
-      message: error.message,
-    })
+    return res.status(500).json({ success: false, message: error.message })
   }
 }
 
+// GET /profile/instructorDashboard
 exports.instructorDashboard = async (req, res) => {
   try {
-    const courseDetails = await Course.find({ instructor: req.user.id })
+    const courses = await Course.find({ instructor: req.user.id })
+      .select("courseName courseDescription price studentsEnroled status thumbnail createdAt")
+      .lean()
+    const ratings = await RatingAndReview.aggregate([
+      { $match: { course: { $in: courses.map((c) => c._id) } } },
+      { $group: { _id: "$course", avg: { $avg: "$rating" }, count: { $sum: 1 } } },
+    ])
+    const ratingMap = new Map(ratings.map((r) => [r._id.toString(), r]))
 
-    const courseData = courseDetails.map((course) => {
+    const courseData = courses.map((course) => {
       const totalStudentsEnrolled = course.studentsEnroled.length
-      const totalAmountGenerated = totalStudentsEnrolled * course.price
-
-      // Create a new object with the additional fields
-      const courseDataWithStats = {
+      const r = ratingMap.get(course._id.toString())
+      return {
         _id: course._id,
         courseName: course.courseName,
         courseDescription: course.courseDescription,
-        // Include other course properties as needed
+        thumbnail: course.thumbnail,
+        status: course.status,
+        price: course.price,
+        createdAt: course.createdAt,
         totalStudentsEnrolled,
-        totalAmountGenerated,
+        totalAmountGenerated: totalStudentsEnrolled * (course.price || 0),
+        avgRating: r ? Math.round(r.avg * 10) / 10 : 0,
+        reviewCount: r?.count || 0,
       }
-
-      return courseDataWithStats
     })
 
-    res.status(200).json({ courses: courseData })
+    return res.status(200).json({ success: true, courses: courseData })
   } catch (error) {
     console.error(error)
-    res.status(500).json({ message: "Server Error" })
+    return res.status(500).json({ success: false, message: "Server error" })
+  }
+}
+
+// ----- Wishlist (students) -----
+
+// GET /profile/wishlist
+exports.getWishlist = async (req, res) => {
+  try {
+    const user = await User.findById(req.user.id)
+      .populate({
+        path: "wishlist",
+        match: { status: "Published" },
+        select: "courseName courseDescription thumbnail price instructor ratingAndReviews studentsEnroled level",
+        populate: [
+          { path: "instructor", select: "firstName lastName image" },
+          { path: "ratingAndReviews", select: "rating" },
+        ],
+      })
+      .lean()
+    return res.json({ success: true, data: (user?.wishlist || []).filter(Boolean) })
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message })
+  }
+}
+
+// POST /profile/wishlist/toggle { courseId }
+exports.toggleWishlist = async (req, res) => {
+  try {
+    const { courseId } = req.body
+    if (!(await Course.exists({ _id: courseId }))) {
+      return res.status(404).json({ success: false, message: "Course not found" })
+    }
+    const user = await User.findById(req.user.id).select("wishlist")
+    const has = user.wishlist.some((id) => id.toString() === courseId)
+    if (has) user.wishlist.pull(courseId)
+    else user.wishlist.addToSet(courseId)
+    await user.save()
+    return res.json({
+      success: true,
+      wishlisted: !has,
+      wishlist: user.wishlist,
+      message: has ? "Removed from wishlist" : "Added to wishlist",
+    })
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message })
   }
 }

@@ -1,314 +1,273 @@
 import { useEffect, useState } from "react"
-import { useForm } from "react-hook-form"
 import { toast } from "react-hot-toast"
-import { HiOutlineCurrencyRupee } from "react-icons/hi"
-import { MdNavigateNext } from "react-icons/md"
+import { FiArrowRight } from "react-icons/fi"
+import { HiSparkles } from "react-icons/hi2"
 import { useDispatch, useSelector } from "react-redux"
 
+import { courseAssist } from "../../../../../services/operations/aiAPI"
 import {
   addCourseDetails,
   editCourseDetails,
   fetchCourseCategories,
 } from "../../../../../services/operations/courseDetailsAPI"
-import { setCourse, setStep } from "../../../../../slices/courseSlice"
-import { COURSE_STATUS } from "../../../../../utils/constants"
-import IconBtn from "../../../../Common/IconBtn"
+import { setAiOutline, setCourse, setEditCourse, setStep } from "../../../../../slices/courseSlice"
+import { cn, InlineSpinner } from "../../../../ui"
 import Upload from "../Upload"
 import ChipInput from "./ChipInput"
-import RequirementsField from "./RequirementsField"
+
+const LEVELS = ["Beginner", "Intermediate", "Advanced", "All Levels"]
+
+const fromCourse = (c) => ({
+  courseName: c?.courseName || "",
+  courseDescription: c?.courseDescription || "",
+  price: c?.price ?? "",
+  category: c?.category?._id || c?.category || "",
+  level: c?.level || "All Levels",
+  language: c?.language || "English",
+  tag: c?.tag || [],
+  whatYouWillLearn: c?.whatYouWillLearn || "",
+  instructions: c?.instructions || [],
+})
 
 export default function CourseInformationForm() {
-  const {
-    register,
-    handleSubmit,
-    setValue,
-    getValues,
-    formState: { errors },
-  } = useForm()
-
   const dispatch = useDispatch()
-  const { token } = useSelector((state) => state.auth)
   const { course, editCourse } = useSelector((state) => state.course)
-  const [loading, setLoading] = useState(false)
-  const [courseCategories, setCourseCategories] = useState([])
+  const [categories, setCategories] = useState([])
+  const [form, setForm] = useState(() => fromCourse(course))
+  const [thumbnail, setThumbnail] = useState(null)
+  const [errors, setErrors] = useState({})
+  const [saving, setSaving] = useState(false)
+  const [brief, setBrief] = useState("")
+  const [aiBusy, setAiBusy] = useState(false)
 
   useEffect(() => {
-    const getCategories = async () => {
-      setLoading(true)
-      const categories = await fetchCourseCategories()
-      if (categories.length > 0) {
-        // console.log("categories", categories)
-        setCourseCategories(categories)
-      }
-      setLoading(false)
-    }
-    // if form is in edit mode
-    if (editCourse) {
-      // console.log("data populated", editCourse)
-      setValue("courseTitle", course.courseName)
-      setValue("courseShortDesc", course.courseDescription)
-      setValue("coursePrice", course.price)
-      setValue("courseTags", course.tag)
-      setValue("courseBenefits", course.whatYouWillLearn)
-      setValue("courseCategory", course.category)
-      setValue("courseRequirements", course.instructions)
-      setValue("courseImage", course.thumbnail)
-    }
-    getCategories()
-
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    fetchCourseCategories()
+      .then(setCategories)
+      .catch(() => toast.error("Could not load categories"))
   }, [])
 
-  const isFormUpdated = () => {
-    const currentValues = getValues()
-    // console.log("changes after editing form values:", currentValues)
-    if (
-      currentValues.courseTitle !== course.courseName ||
-      currentValues.courseShortDesc !== course.courseDescription ||
-      currentValues.coursePrice !== course.price ||
-      currentValues.courseTags.toString() !== course.tag.toString() ||
-      currentValues.courseBenefits !== course.whatYouWillLearn ||
-      currentValues.courseCategory._id !== course.category._id ||
-      currentValues.courseRequirements.toString() !==
-        course.instructions.toString() ||
-      currentValues.courseImage !== course.thumbnail
-    ) {
-      return true
-    }
-    return false
+  const set = (key, value) => {
+    setErrors((e) => ({ ...e, [key]: undefined }))
+    setForm((f) => ({ ...f, [key]: value }))
   }
 
-  //   handle next button click
-  const onSubmit = async (data) => {
-    // console.log(data)
+  const draftWithAI = async () => {
+    if (!form.courseName.trim()) {
+      setErrors((e) => ({ ...e, courseName: "Add a title first. The AI drafts from it" }))
+      return
+    }
+    setAiBusy(true)
+    const res = await courseAssist({ courseName: form.courseName, brief, level: form.level })
+    setAiBusy(false)
+    if (!res.ok) return toast.error(res.message)
+    const d = res.draft
+    setForm((f) => ({
+      ...f,
+      courseDescription: d.courseDescription || f.courseDescription,
+      whatYouWillLearn: d.whatYouWillLearn || f.whatYouWillLearn,
+      tag: d.tags?.length ? d.tags.slice(0, 8) : f.tag,
+      instructions: d.instructions?.length ? d.instructions : f.instructions,
+    }))
+    dispatch(setAiOutline(d.suggestedSections))
+    toast.success("Draft ready. Review and edit anything you like")
+  }
 
-    if (editCourse) {
-      // const currentValues = getValues()
-      // console.log("changes after editing form values:", currentValues)
-      // console.log("now course:", course)
-      // console.log("Has Form Changed:", isFormUpdated())
-      if (isFormUpdated()) {
-        const currentValues = getValues()
-        const formData = new FormData()
-        // console.log(data)
-        formData.append("courseId", course._id)
-        if (currentValues.courseTitle !== course.courseName) {
-          formData.append("courseName", data.courseTitle)
-        }
-        if (currentValues.courseShortDesc !== course.courseDescription) {
-          formData.append("courseDescription", data.courseShortDesc)
-        }
-        if (currentValues.coursePrice !== course.price) {
-          formData.append("price", data.coursePrice)
-        }
-        if (currentValues.courseTags.toString() !== course.tag.toString()) {
-          formData.append("tag", JSON.stringify(data.courseTags))
-        }
-        if (currentValues.courseBenefits !== course.whatYouWillLearn) {
-          formData.append("whatYouWillLearn", data.courseBenefits)
-        }
-        if (currentValues.courseCategory._id !== course.category._id) {
-          formData.append("category", data.courseCategory)
-        }
-        if (
-          currentValues.courseRequirements.toString() !==
-          course.instructions.toString()
-        ) {
-          formData.append(
-            "instructions",
-            JSON.stringify(data.courseRequirements)
-          )
-        }
-        if (currentValues.courseImage !== course.thumbnail) {
-          formData.append("thumbnailImage", data.courseImage)
-        }
-        // console.log("Edit Form data: ", formData)
-        setLoading(true)
-        const result = await editCourseDetails(formData, token)
-        setLoading(false)
-        if (result) {
-          dispatch(setStep(2))
-          dispatch(setCourse(result))
-        }
-      } else {
-        toast.error("No changes made to the form")
-      }
+  const validate = () => {
+    const e = {}
+    if (!form.courseName.trim()) e.courseName = "Required"
+    if (!form.courseDescription.trim()) e.courseDescription = "Required"
+    if (form.price === "" || Number(form.price) < 0) e.price = "Enter 0 for a free course"
+    if (!form.category) e.category = "Choose a category"
+    if (!form.tag.length) e.tag = "Add at least one tag"
+    if (!form.whatYouWillLearn.trim()) e.whatYouWillLearn = "Required"
+    if (!editCourse && !thumbnail) e.thumbnail = "Add a thumbnail"
+    setErrors(e)
+    return Object.keys(e).length === 0
+  }
+
+  const submit = async (ev) => {
+    ev.preventDefault()
+    if (!validate()) return toast.error("Please fix the highlighted fields")
+
+    const fd = new FormData()
+    const original = fromCourse(course)
+    let changed = false
+    Object.entries(form).forEach(([key, value]) => {
+      const same = JSON.stringify(original[key]) === JSON.stringify(value)
+      if (editCourse && same) return
+      changed = true
+      fd.append(key, Array.isArray(value) ? JSON.stringify(value) : value)
+    })
+    if (thumbnail) {
+      fd.append("thumbnailImage", thumbnail)
+      changed = true
+    }
+
+    if (editCourse && !changed) {
+      dispatch(setStep(2))
       return
     }
 
-    const formData = new FormData()
-    formData.append("courseName", data.courseTitle)
-    formData.append("courseDescription", data.courseShortDesc)
-    formData.append("price", data.coursePrice)
-    formData.append("tag", JSON.stringify(data.courseTags))
-    formData.append("whatYouWillLearn", data.courseBenefits)
-    formData.append("category", data.courseCategory)
-    formData.append("status", COURSE_STATUS.DRAFT)
-    formData.append("instructions", JSON.stringify(data.courseRequirements))
-    formData.append("thumbnailImage", data.courseImage)
-    setLoading(true)
-    const result = await addCourseDetails(formData, token)
-    if (result) {
-      dispatch(setStep(2))
-      dispatch(setCourse(result))
+    setSaving(true)
+    let result
+    if (editCourse) {
+      fd.append("courseId", course._id)
+      result = await editCourseDetails(fd)
+    } else {
+      fd.append("status", "Draft")
+      result = await addCourseDetails(fd)
     }
-    setLoading(false)
+    setSaving(false)
+    if (result) {
+      dispatch(setCourse(result))
+      // From now on the wizard edits this draft (going "Back" must not create a duplicate)
+      dispatch(setEditCourse(true))
+      setThumbnail(null)
+      dispatch(setStep(2))
+    }
   }
 
   return (
-    <form
-      onSubmit={handleSubmit(onSubmit)}
-      className="space-y-8 rounded-md border-[1px] border-richblack-700 bg-richblack-800 p-6"
-    >
-      {/* Course Title */}
-      <div className="flex flex-col space-y-2">
-        <label className="text-sm text-richblack-5" htmlFor="courseTitle">
-          Course Title <sup className="text-pink-200">*</sup>
-        </label>
-        <input
-          id="courseTitle"
-          placeholder="Enter Course Title"
-          {...register("courseTitle", { required: true })}
-          className="form-style w-full"
-        />
-        {errors.courseTitle && (
-          <span className="ml-2 text-xs tracking-wide text-pink-200">
-            Course title is required
-          </span>
-        )}
-      </div>
-      {/* Course Short Description */}
-      <div className="flex flex-col space-y-2">
-        <label className="text-sm text-richblack-5" htmlFor="courseShortDesc">
-          Course Short Description <sup className="text-pink-200">*</sup>
-        </label>
-        <textarea
-          id="courseShortDesc"
-          placeholder="Enter Description"
-          {...register("courseShortDesc", { required: true })}
-          className="form-style resize-x-none min-h-[130px] w-full"
-        />
-        {errors.courseShortDesc && (
-          <span className="ml-2 text-xs tracking-wide text-pink-200">
-            Course Description is required
-          </span>
-        )}
-      </div>
-      {/* Course Price */}
-      <div className="flex flex-col space-y-2">
-        <label className="text-sm text-richblack-5" htmlFor="coursePrice">
-          Course Price <sup className="text-pink-200">*</sup>
-        </label>
-        <div className="relative">
+    <form onSubmit={submit} className="space-y-6" noValidate>
+      <div className="card space-y-5 p-6">
+        <div>
+          <label htmlFor="courseName" className="label">Course title</label>
           <input
-            id="coursePrice"
-            placeholder="Enter Course Price"
-            {...register("coursePrice", {
-              required: true,
-              valueAsNumber: true,
-              pattern: {
-                value: /^(0|[1-9]\d*)(\.\d+)?$/,
-              },
-            })}
-            className="form-style w-full !pl-12"
+            id="courseName"
+            value={form.courseName}
+            onChange={(e) => set("courseName", e.target.value)}
+            placeholder="e.g. Modern React from Zero to Hooks"
+            className={cn("input", errors.courseName && "input-error")}
           />
-          <HiOutlineCurrencyRupee className="absolute left-3 top-1/2 inline-block -translate-y-1/2 text-2xl text-richblack-400" />
+          {errors.courseName && <p className="field-error">{errors.courseName}</p>}
         </div>
-        {errors.coursePrice && (
-          <span className="ml-2 text-xs tracking-wide text-pink-200">
-            Course Price is required
-          </span>
-        )}
-      </div>
-      {/* Course Category */}
-      <div className="flex flex-col space-y-2">
-        <label className="text-sm text-richblack-5" htmlFor="courseCategory">
-          Course Category <sup className="text-pink-200">*</sup>
-        </label>
-        <select
-          {...register("courseCategory", { required: true })}
-          defaultValue=""
-          id="courseCategory"
-          className="form-style w-full"
-        >
-          <option value="" disabled>
-            Choose a Category
-          </option>
-          {!loading &&
-            courseCategories?.map((category, indx) => (
-              <option key={indx} value={category?._id}>
-                {category?.name}
-              </option>
-            ))}
-        </select>
-        {errors.courseCategory && (
-          <span className="ml-2 text-xs tracking-wide text-pink-200">
-            Course Category is required
-          </span>
-        )}
-      </div>
-      {/* Course Tags */}
-      <ChipInput
-        label="Tags"
-        name="courseTags"
-        placeholder="Enter Tags and press Enter"
-        register={register}
-        errors={errors}
-        setValue={setValue}
-        getValues={getValues}
-      />
-      {/* Course Thumbnail Image */}
-      <Upload
-        name="courseImage"
-        label="Course Thumbnail"
-        register={register}
-        setValue={setValue}
-        errors={errors}
-        editData={editCourse ? course?.thumbnail : null}
-      />
-      {/* Benefits of the course */}
-      <div className="flex flex-col space-y-2">
-        <label className="text-sm text-richblack-5" htmlFor="courseBenefits">
-          Benefits of the course <sup className="text-pink-200">*</sup>
-        </label>
-        <textarea
-          id="courseBenefits"
-          placeholder="Enter benefits of the course"
-          {...register("courseBenefits", { required: true })}
-          className="form-style resize-x-none min-h-[130px] w-full"
+
+        {/* AI assistant */}
+        <div className="rounded-2xl border border-brand-500/30 bg-gradient-to-br from-brand-500/10 to-aqua-500/5 p-4">
+          <div className="flex items-center gap-2 text-sm font-semibold text-white">
+            <HiSparkles className="text-brand-300" /> AI course assistant
+          </div>
+          <p className="mt-1 text-xs text-ink-300">
+            Drafts the description, learning outcomes, tags, requirements and a curriculum outline from your title.
+          </p>
+          <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+            <input
+              value={brief}
+              onChange={(e) => setBrief(e.target.value)}
+              placeholder="Optional: who it's for, what they'll build…"
+              className="input text-sm"
+            />
+            <button type="button" onClick={draftWithAI} disabled={aiBusy} className="btn-primary shrink-0">
+              {aiBusy ? <><InlineSpinner /> Drafting…</> : <><HiSparkles /> Draft with AI</>}
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="courseDescription" className="label">Description</label>
+          <textarea
+            id="courseDescription"
+            rows={5}
+            value={form.courseDescription}
+            onChange={(e) => set("courseDescription", e.target.value)}
+            placeholder="Who is this course for and what will they achieve?"
+            className={cn("input", errors.courseDescription && "input-error")}
+          />
+          {errors.courseDescription && <p className="field-error">{errors.courseDescription}</p>}
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label htmlFor="price" className="label">Price (₹)</label>
+            <input
+              id="price"
+              type="number"
+              min="0"
+              value={form.price}
+              onChange={(e) => set("price", e.target.value)}
+              placeholder="0 for free"
+              className={cn("input", errors.price && "input-error")}
+            />
+            {errors.price && <p className="field-error">{errors.price}</p>}
+          </div>
+          <div>
+            <label htmlFor="category" className="label">Category</label>
+            <select
+              id="category"
+              value={form.category}
+              onChange={(e) => set("category", e.target.value)}
+              className={cn("input", errors.category && "input-error")}
+            >
+              <option value="">{categories.length ? "Choose a category" : "Loading…"}</option>
+              {categories.map((c) => (
+                <option key={c._id} value={c._id}>{c.name}</option>
+              ))}
+            </select>
+            {errors.category && <p className="field-error">{errors.category}</p>}
+          </div>
+          <div>
+            <label htmlFor="level" className="label">Level</label>
+            <select id="level" value={form.level} onChange={(e) => set("level", e.target.value)} className="input">
+              {LEVELS.map((l) => <option key={l}>{l}</option>)}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="language" className="label">Language</label>
+            <input id="language" value={form.language} onChange={(e) => set("language", e.target.value)} className="input" />
+          </div>
+        </div>
+
+        <ChipInput
+          label="Tags"
+          values={form.tag}
+          onChange={(v) => set("tag", v)}
+          placeholder="Type a tag and press Enter"
+          error={errors.tag}
         />
-        {errors.courseBenefits && (
-          <span className="ml-2 text-xs tracking-wide text-pink-200">
-            Benefits of the course is required
-          </span>
-        )}
+
+        <Upload
+          label="Thumbnail"
+          value={thumbnail}
+          onChange={(f) => {
+            setThumbnail(f)
+            setErrors((e) => ({ ...e, thumbnail: undefined }))
+          }}
+          existingUrl={course?.thumbnail}
+          error={errors.thumbnail}
+        />
+
+        <div>
+          <label htmlFor="whatYouWillLearn" className="label">What students will learn</label>
+          <textarea
+            id="whatYouWillLearn"
+            rows={6}
+            value={form.whatYouWillLearn}
+            onChange={(e) => set("whatYouWillLearn", e.target.value)}
+            placeholder={"- Build components\n- Manage state with hooks"}
+            className={cn("input font-mono text-sm", errors.whatYouWillLearn && "input-error")}
+          />
+          <p className="mt-1 text-xs text-ink-500">Markdown supported. Use "- " for bullet points.</p>
+          {errors.whatYouWillLearn && <p className="field-error">{errors.whatYouWillLearn}</p>}
+        </div>
+
+        <ChipInput
+          label="Requirements"
+          mode="list"
+          values={form.instructions}
+          onChange={(v) => set("instructions", v)}
+          placeholder="e.g. Basic JavaScript"
+        />
       </div>
-      {/* Requirements/Instructions */}
-      <RequirementsField
-        name="courseRequirements"
-        label="Requirements/Instructions"
-        register={register}
-        setValue={setValue}
-        errors={errors}
-        getValues={getValues}
-      />
-      {/* Next Button */}
-      <div className="flex justify-end gap-x-2">
+
+      <div className="flex justify-end gap-3">
         {editCourse && (
-          <button
-            onClick={() => dispatch(setStep(2))}
-            disabled={loading}
-            className={`flex cursor-pointer items-center gap-x-2 rounded-md bg-richblack-300 py-[8px] px-[20px] font-semibold text-richblack-900`}
-          >
-            Continue Wihout Saving
+          <button type="button" onClick={() => dispatch(setStep(2))} className="btn-secondary">
+            Skip to curriculum
           </button>
         )}
-        <IconBtn
-          disabled={loading}
-          text={!editCourse ? "Next" : "Save Changes"}
-        >
-          <MdNavigateNext />
-        </IconBtn>
+        <button type="submit" disabled={saving} className="btn-primary">
+          {saving ? <InlineSpinner /> : <>{editCourse ? "Save & continue" : "Create & continue"} <FiArrowRight /></>}
+        </button>
       </div>
     </form>
   )

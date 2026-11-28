@@ -3,490 +3,434 @@ const Category = require("../models/Category")
 const Section = require("../models/Section")
 const SubSection = require("../models/Subsection")
 const User = require("../models/User")
-const { uploadImageToCloudinary } = require("../utils/imageUploader")
 const CourseProgress = require("../models/CourseProgress")
+const RatingAndReview = require("../models/RatingandReview")
+const KnowledgeChunk = require("../models/KnowledgeChunk")
+const { uploadImageToCloudinary } = require("../utils/imageUploader")
 const { convertSecondsToDuration } = require("../utils/secToDuration")
-// Function to create a new course
+const { loadOwnedCourse, totalSeconds } = require("../utils/courseAccess")
+const { cardQuery } = require("./Category")
+
+const LEVELS = ["Beginner", "Intermediate", "Advanced", "All Levels"]
+
+const parseList = (value) => {
+  if (Array.isArray(value)) return value
+  if (!value) return []
+  try {
+    const parsed = JSON.parse(value)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return String(value)
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+  }
+}
+
+// Guarantee array fields exist even for legacy/partial documents
+const normalizeCourse = (c) => ({
+  ...c,
+  tag: c.tag || [],
+  instructions: c.instructions || [],
+  studentsEnroled: c.studentsEnroled || [],
+  ratingAndReviews: (c.ratingAndReviews || []).filter(Boolean),
+  courseContent: (c.courseContent || []).filter(Boolean).map((s) => ({
+    ...s,
+    subSection: (s.subSection || []).filter(Boolean),
+  })),
+})
+
+const populateFull = (query, { hideVideos = false } = {}) =>
+  query
+    .populate({
+      path: "instructor",
+      select: "firstName lastName image additionalDetails",
+      populate: { path: "additionalDetails", select: "about" },
+    })
+    .populate("category", "name")
+    .populate({
+      path: "ratingAndReviews",
+      populate: { path: "user", select: "firstName lastName image" },
+    })
+    .populate({
+      path: "courseContent",
+      populate: {
+        path: "subSection",
+        // Public course pages must not leak paid video URLs or notes
+        select: hideVideos ? "-videoUrl -notes" : "",
+      },
+    })
+
+// POST /course/createCourse
 exports.createCourse = async (req, res) => {
   try {
-    // Get user ID from request object
     const userId = req.user.id
-
-    // Get all required fields from request body
-    let {
+    const {
       courseName,
       courseDescription,
       whatYouWillLearn,
-      price,
-      tag: _tag,
       category,
-      status,
-      instructions: _instructions,
+      level,
+      language,
     } = req.body
-    // Get thumbnail image from request files
-    const thumbnail = req.files.thumbnailImage
+    let { status } = req.body
+    const price = Number(req.body.price)
+    const tag = parseList(req.body.tag)
+    const instructions = parseList(req.body.instructions)
+    const thumbnail = req.files?.thumbnailImage
 
-    // Convert the tag and instructions from stringified Array to Array
-    const tag = JSON.parse(_tag)
-    const instructions = JSON.parse(_instructions)
-
-    console.log("tag", tag)
-    console.log("instructions", instructions)
-
-    // Check if any of the required fields are missing
+    // Note: price 0 is valid (free course) - the old `!price` check rejected it
     if (
-      !courseName ||
-      !courseDescription ||
-      !whatYouWillLearn ||
-      !price ||
+      !courseName?.trim() ||
+      !courseDescription?.trim() ||
+      !whatYouWillLearn?.trim() ||
+      Number.isNaN(price) ||
+      price < 0 ||
       !tag.length ||
       !thumbnail ||
-      !category ||
-      !instructions.length
+      !category
     ) {
       return res.status(400).json({
         success: false,
-        message: "All Fields are Mandatory",
+        message:
+          "Please fill all required fields (name, description, benefits, price, tags, category and thumbnail)",
       })
     }
-    if (!status || status === undefined) {
-      status = "Draft"
-    }
-    // Check if the user is an instructor
-    const instructorDetails = await User.findById(userId, {
-      accountType: "Instructor",
-    })
+    if (status !== "Published") status = "Draft"
 
-    if (!instructorDetails) {
-      return res.status(404).json({
-        success: false,
-        message: "Instructor Details Not Found",
-      })
-    }
-
-    // Check if the tag given is valid
     const categoryDetails = await Category.findById(category)
     if (!categoryDetails) {
-      return res.status(404).json({
-        success: false,
-        message: "Category Details Not Found",
-      })
+      return res
+        .status(404)
+        .json({ success: false, message: "Category not found" })
     }
-    // Upload the Thumbnail to Cloudinary
+
     const thumbnailImage = await uploadImageToCloudinary(
       thumbnail,
       process.env.FOLDER_NAME
     )
-    console.log(thumbnailImage)
-    // Create a new course with the given details
+
     const newCourse = await Course.create({
-      courseName,
+      courseName: courseName.trim(),
       courseDescription,
-      instructor: instructorDetails._id,
-      whatYouWillLearn: whatYouWillLearn,
+      instructor: userId,
+      whatYouWillLearn,
       price,
       tag,
       category: categoryDetails._id,
       thumbnail: thumbnailImage.secure_url,
-      status: status,
+      status,
       instructions,
+      level: LEVELS.includes(level) ? level : "All Levels",
+      language: language || "English",
     })
 
-    // Add the new course to the User Schema of the Instructor
-    await User.findByIdAndUpdate(
-      {
-        _id: instructorDetails._id,
-      },
-      {
-        $push: {
-          courses: newCourse._id,
-        },
-      },
-      { new: true }
-    )
-    // Add the new course to the Categories
-    const categoryDetails2 = await Category.findByIdAndUpdate(
-      { _id: category },
-      {
-        $push: {
-          courses: newCourse._id,
-        },
-      },
-      { new: true }
-    )
-    console.log("HEREEEEEEEE", categoryDetails2)
-    // Return the new course and a success message
-    res.status(200).json({
+    await Promise.all([
+      User.findByIdAndUpdate(userId, { $push: { courses: newCourse._id } }),
+      Category.findByIdAndUpdate(category, {
+        $addToSet: { courses: newCourse._id },
+      }),
+    ])
+
+    return res.status(201).json({
       success: true,
-      data: newCourse,
-      message: "Course Created Successfully",
+      data: await populateFull(Course.findById(newCourse._id)),
+      message: "Course created successfully",
     })
   } catch (error) {
-    // Handle any errors that occur during the creation of the course
-    console.error(error)
-    res.status(500).json({
+    console.error("createCourse error:", error)
+    return res.status(500).json({
       success: false,
       message: "Failed to create course",
       error: error.message,
     })
   }
 }
-// Edit Course Details
+
+// POST /course/editCourse
+const EDITABLE_FIELDS = [
+  "courseName",
+  "courseDescription",
+  "whatYouWillLearn",
+  "price",
+  "tag",
+  "instructions",
+  "status",
+  "category",
+  "level",
+  "language",
+]
+
 exports.editCourse = async (req, res) => {
   try {
     const { courseId } = req.body
-    const updates = req.body
-    const course = await Course.findById(courseId)
+    const course = await loadOwnedCourse(req, res, courseId)
+    if (!course) return
 
-    if (!course) {
-      return res.status(404).json({ error: "Course not found" })
-    }
-
-    // If Thumbnail Image is found, update it
-    if (req.files) {
-      console.log("thumbnail update")
-      const thumbnail = req.files.thumbnailImage
+    if (req.files?.thumbnailImage) {
       const thumbnailImage = await uploadImageToCloudinary(
-        thumbnail,
+        req.files.thumbnailImage,
         process.env.FOLDER_NAME
       )
       course.thumbnail = thumbnailImage.secure_url
     }
 
-    // Update only the fields that are present in the request body
-    for (const key in updates) {
-      if (updates.hasOwnProperty(key)) {
-        if (key === "tag" || key === "instructions") {
-          course[key] = JSON.parse(updates[key])
-        } else {
-          course[key] = updates[key]
-        }
+    const previousCategory = course.category?.toString()
+
+    // Whitelist: never let a client overwrite instructor, studentsEnroled, etc.
+    for (const key of EDITABLE_FIELDS) {
+      if (req.body[key] === undefined) continue
+      if (key === "tag" || key === "instructions") {
+        course[key] = parseList(req.body[key])
+      } else if (key === "price") {
+        const price = Number(req.body.price)
+        if (!Number.isNaN(price) && price >= 0) course.price = price
+      } else if (key === "status") {
+        course.status = req.body.status === "Published" ? "Published" : "Draft"
+      } else if (key === "level") {
+        if (LEVELS.includes(req.body.level)) course.level = req.body.level
+      } else {
+        course[key] = req.body[key]
+      }
+    }
+
+    if (course.status === "Published") {
+      const lectureCount = await Section.aggregate([
+        { $match: { _id: { $in: course.courseContent } } },
+        { $project: { n: { $size: "$subSection" } } },
+        { $group: { _id: null, total: { $sum: "$n" } } },
+      ])
+      if (!lectureCount[0]?.total) {
+        return res.status(400).json({
+          success: false,
+          message: "Add at least one lecture before publishing",
+        })
       }
     }
 
     await course.save()
 
-    const updatedCourse = await Course.findOne({
-      _id: courseId,
-    })
-      .populate({
-        path: "instructor",
-        populate: {
-          path: "additionalDetails",
-        },
-      })
-      .populate("category")
-      .populate("ratingAndReviews")
-      .populate({
-        path: "courseContent",
-        populate: {
-          path: "subSection",
-        },
-      })
-      .exec()
+    // Keep the category -> courses index in sync when the category changes
+    const nextCategory = course.category?.toString()
+    if (previousCategory !== nextCategory) {
+      await Promise.all([
+        previousCategory &&
+          Category.findByIdAndUpdate(previousCategory, {
+            $pull: { courses: course._id },
+          }),
+        nextCategory &&
+          Category.findByIdAndUpdate(nextCategory, {
+            $addToSet: { courses: course._id },
+          }),
+      ])
+    }
 
-    res.json({
+    return res.json({
       success: true,
       message: "Course updated successfully",
-      data: updatedCourse,
+      data: await populateFull(Course.findById(course._id)),
     })
   } catch (error) {
-    console.error(error)
-    res.status(500).json({
+    console.error("editCourse error:", error)
+    return res.status(500).json({
       success: false,
-      message: "Internal server error",
+      message: "Could not update course",
       error: error.message,
     })
   }
 }
-// Get Course List
+
+// GET /course/getAllCourses?search=&category=&level=&price=free|paid&sort=popular|newest|rating|price-asc|price-desc
 exports.getAllCourses = async (req, res) => {
   try {
-    const allCourses = await Course.find(
-      { status: "Published" },
-      {
-        courseName: true,
-        price: true,
-        thumbnail: true,
-        instructor: true,
-        ratingAndReviews: true,
-        studentsEnrolled: true,
-      }
-    )
-      .populate("instructor")
-      .exec()
+    const { search, category, level, price, sort = "popular" } = req.query
+    const filter = {}
+    if (category) filter.category = category
+    if (level && LEVELS.includes(level)) filter.level = level
+    if (price === "free") filter.price = 0
+    if (price === "paid") filter.price = { $gt: 0 }
+    if (search?.trim()) {
+      const re = new RegExp(
+        search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+        "i"
+      )
+      filter.$or = [{ courseName: re }, { courseDescription: re }, { tag: re }]
+    }
 
-    return res.status(200).json({
-      success: true,
-      data: allCourses,
-    })
+    const courses = await cardQuery(filter)
+    const avg = (c) =>
+      c.ratingAndReviews?.length
+        ? c.ratingAndReviews.reduce((a, r) => a + r.rating, 0) /
+          c.ratingAndReviews.length
+        : 0
+    const sorters = {
+      popular: (a, b) =>
+        (b.studentsEnroled?.length || 0) - (a.studentsEnroled?.length || 0),
+      newest: (a, b) => new Date(b.createdAt) - new Date(a.createdAt),
+      rating: (a, b) => avg(b) - avg(a),
+      "price-asc": (a, b) => a.price - b.price,
+      "price-desc": (a, b) => b.price - a.price,
+    }
+    courses.sort(sorters[sort] || sorters.popular)
+
+    return res.status(200).json({ success: true, data: courses })
   } catch (error) {
-    console.log(error)
-    return res.status(404).json({
+    console.error("getAllCourses error:", error)
+    return res.status(500).json({
       success: false,
-      message: `Can't Fetch Course Data`,
+      message: "Can't fetch course data",
       error: error.message,
     })
   }
 }
-// Get One Single Course Details
-// exports.getCourseDetails = async (req, res) => {
-//   try {
-//     const { courseId } = req.body
-//     const courseDetails = await Course.findOne({
-//       _id: courseId,
-//     })
-//       .populate({
-//         path: "instructor",
-//         populate: {
-//           path: "additionalDetails",
-//         },
-//       })
-//       .populate("category")
-//       .populate("ratingAndReviews")
-//       .populate({
-//         path: "courseContent",
-//         populate: {
-//           path: "subSection",
-//         },
-//       })
-//       .exec()
-//     // console.log(
-//     //   "###################################### course details : ",
-//     //   courseDetails,
-//     //   courseId
-//     // );
-//     if (!courseDetails || !courseDetails.length) {
-//       return res.status(400).json({
-//         success: false,
-//         message: `Could not find course with id: ${courseId}`,
-//       })
-//     }
 
-//     if (courseDetails.status === "Draft") {
-//       return res.status(403).json({
-//         success: false,
-//         message: `Accessing a draft course is forbidden`,
-//       })
-//     }
-
-//     return res.status(200).json({
-//       success: true,
-//       data: courseDetails,
-//     })
-//   } catch (error) {
-//     return res.status(500).json({
-//       success: false,
-//       message: error.message,
-//     })
-//   }
-// }
+// POST /course/getCourseDetails (public)
 exports.getCourseDetails = async (req, res) => {
   try {
     const { courseId } = req.body
-    const courseDetails = await Course.findOne({
-      _id: courseId,
-    })
-      .populate({
-        path: "instructor",
-        populate: {
-          path: "additionalDetails",
-        },
-      })
-      .populate("category")
-      .populate("ratingAndReviews")
-      .populate({
-        path: "courseContent",
-        populate: {
-          path: "subSection",
-          select: "-videoUrl",
-        },
-      })
-      .exec()
+    const found = await populateFull(Course.findById(courseId), {
+      hideVideos: true,
+    }).lean()
+    const courseDetails = found && normalizeCourse(found)
 
     if (!courseDetails) {
-      return res.status(400).json({
-        success: false,
-        message: `Could not find course with id: ${courseId}`,
-      })
+      return res
+        .status(404)
+        .json({ success: false, message: "Course not found" })
     }
-
-    // if (courseDetails.status === "Draft") {
-    //   return res.status(403).json({
-    //     success: false,
-    //     message: `Accessing a draft course is forbidden`,
-    //   });
-    // }
-
-    let totalDurationInSeconds = 0
-    courseDetails.courseContent.forEach((content) => {
-      content.subSection.forEach((subSection) => {
-        const timeDurationInSeconds = parseInt(subSection.timeDuration)
-        totalDurationInSeconds += timeDurationInSeconds
-      })
-    })
-
-    const totalDuration = convertSecondsToDuration(totalDurationInSeconds)
+    // Drafts are only visible to their instructor (via getFullCourseDetails)
+    if (courseDetails.status !== "Published") {
+      return res
+        .status(404)
+        .json({ success: false, message: "This course is not published yet" })
+    }
 
     return res.status(200).json({
       success: true,
       data: {
         courseDetails,
-        totalDuration,
+        totalDuration: convertSecondsToDuration(
+          totalSeconds(courseDetails.courseContent)
+        ),
       },
     })
   } catch (error) {
-    return res.status(500).json({
-      success: false,
-      message: error.message,
-    })
+    return res.status(500).json({ success: false, message: error.message })
   }
 }
+
+// POST /course/getFullCourseDetails (enrolled students + owning instructor)
 exports.getFullCourseDetails = async (req, res) => {
   try {
     const { courseId } = req.body
     const userId = req.user.id
-    const courseDetails = await Course.findOne({
-      _id: courseId,
-    })
-      .populate({
-        path: "instructor",
-        populate: {
-          path: "additionalDetails",
-        },
-      })
-      .populate("category")
-      .populate("ratingAndReviews")
-      .populate({
-        path: "courseContent",
-        populate: {
-          path: "subSection",
-        },
-      })
-      .exec()
-
-    let courseProgressCount = await CourseProgress.findOne({
-      courseID: courseId,
-      userId: userId,
-    })
-
-    console.log("courseProgressCount : ", courseProgressCount)
+    const found = await populateFull(Course.findById(courseId)).lean()
+    const courseDetails = found && normalizeCourse(found)
 
     if (!courseDetails) {
-      return res.status(400).json({
+      return res
+        .status(404)
+        .json({ success: false, message: "Course not found" })
+    }
+
+    const isOwner = courseDetails.instructor?._id?.toString() === userId
+    const isEnrolled = (courseDetails.studentsEnroled || []).some(
+      (id) => id.toString() === userId
+    )
+    if (!isOwner && !isEnrolled) {
+      return res.status(403).json({
         success: false,
-        message: `Could not find course with id: ${courseId}`,
+        message: "Enroll in this course to access its content",
       })
     }
 
-    // if (courseDetails.status === "Draft") {
-    //   return res.status(403).json({
-    //     success: false,
-    //     message: `Accessing a draft course is forbidden`,
-    //   });
-    // }
-
-    let totalDurationInSeconds = 0
-    courseDetails.courseContent.forEach((content) => {
-      content.subSection.forEach((subSection) => {
-        const timeDurationInSeconds = parseInt(subSection.timeDuration)
-        totalDurationInSeconds += timeDurationInSeconds
-      })
-    })
-
-    const totalDuration = convertSecondsToDuration(totalDurationInSeconds)
+    const progress = await CourseProgress.findOne({
+      courseID: courseId,
+      userId,
+    }).lean()
 
     return res.status(200).json({
       success: true,
       data: {
         courseDetails,
-        totalDuration,
-        completedVideos: courseProgressCount?.completedVideos
-          ? courseProgressCount?.completedVideos
-          : [],
+        totalDuration: convertSecondsToDuration(
+          totalSeconds(courseDetails.courseContent)
+        ),
+        completedVideos: progress?.completedVideos || [],
       },
     })
   } catch (error) {
-    return res.status(500).json({
-      success: false,
-      message: error.message,
-    })
+    return res.status(500).json({ success: false, message: error.message })
   }
 }
 
-// Get a list of Course for a given Instructor
+// GET /course/getInstructorCourses
 exports.getInstructorCourses = async (req, res) => {
   try {
-    // Get the instructor ID from the authenticated user or request body
-    const instructorId = req.user.id
+    const instructorCourses = await Course.find({ instructor: req.user.id })
+      .populate({ path: "courseContent", populate: { path: "subSection" } })
+      .populate("ratingAndReviews", "rating")
+      .populate("category", "name")
+      .sort({ createdAt: -1 })
+      .lean()
 
-    // Find all courses belonging to the instructor
-    const instructorCourses = await Course.find({
-      instructor: instructorId,
-    }).sort({ createdAt: -1 })
+    const data = instructorCourses.map((course) => ({
+      ...course,
+      totalDuration: convertSecondsToDuration(
+        totalSeconds(course.courseContent)
+      ),
+      lectureCount: course.courseContent.reduce(
+        (n, s) => n + (s.subSection?.length || 0),
+        0
+      ),
+    }))
 
-    // Return the instructor's courses
-    res.status(200).json({
-      success: true,
-      data: instructorCourses,
-    })
+    return res.status(200).json({ success: true, data })
   } catch (error) {
     console.error(error)
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: "Failed to retrieve instructor courses",
       error: error.message,
     })
   }
 }
-// Delete the Course
+
+// DELETE /course/deleteCourse  (was previously unauthenticated!)
 exports.deleteCourse = async (req, res) => {
   try {
     const { courseId } = req.body
+    const course = await loadOwnedCourse(req, res, courseId)
+    if (!course) return
 
-    // Find the course
-    const course = await Course.findById(courseId)
-    if (!course) {
-      return res.status(404).json({ message: "Course not found" })
-    }
+    const sections = await Section.find({ _id: { $in: course.courseContent } })
+    const subSectionIds = sections.flatMap((s) => s.subSection)
 
-    // Unenroll students from the course
-    const studentsEnrolled = course.studentsEnroled
-    for (const studentId of studentsEnrolled) {
-      await User.findByIdAndUpdate(studentId, {
+    await Promise.all([
+      User.updateMany(
+        { _id: { $in: course.studentsEnroled } },
+        { $pull: { courses: courseId, wishlist: courseId } }
+      ),
+      User.findByIdAndUpdate(course.instructor, {
         $pull: { courses: courseId },
-      })
-    }
-
-    // Delete sections and sub-sections
-    const courseSections = course.courseContent
-    for (const sectionId of courseSections) {
-      // Delete sub-sections of the section
-      const section = await Section.findById(sectionId)
-      if (section) {
-        const subSections = section.subSection
-        for (const subSectionId of subSections) {
-          await SubSection.findByIdAndDelete(subSectionId)
-        }
-      }
-
-      // Delete the section
-      await Section.findByIdAndDelete(sectionId)
-    }
-
-    // Delete the course
+      }),
+      User.updateMany({ wishlist: courseId }, { $pull: { wishlist: courseId } }),
+      Category.updateMany({ courses: courseId }, { $pull: { courses: courseId } }),
+      SubSection.deleteMany({ _id: { $in: subSectionIds } }),
+      Section.deleteMany({ _id: { $in: course.courseContent } }),
+      RatingAndReview.deleteMany({ course: courseId }),
+      CourseProgress.deleteMany({ courseID: courseId }),
+      KnowledgeChunk.deleteMany({ course: courseId }),
+    ])
     await Course.findByIdAndDelete(courseId)
 
-    return res.status(200).json({
-      success: true,
-      message: "Course deleted successfully",
-    })
+    return res
+      .status(200)
+      .json({ success: true, message: "Course deleted successfully" })
   } catch (error) {
     console.error(error)
-    return res.status(500).json({
-      success: false,
-      message: "Server error",
-      error: error.message,
-    })
+    return res
+      .status(500)
+      .json({ success: false, message: "Server error", error: error.message })
   }
 }
