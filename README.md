@@ -9,7 +9,7 @@ SkillBridge is a full-stack ed-tech platform where instructors publish video cou
 ## Features
 
 ### Learners
-- Browse, search and filter the catalog (category, level, price, sort), with shareable URL filters
+- Browse, search and filter the catalog (category, level, price, sort), with shareable URL filters.
 - Email OTP signup, login, forgot/reset password
 - Free enrollment or Razorpay checkout, plus cart and wishlist
 - Course player with progress tracking, lecture notes and prev/next navigation
