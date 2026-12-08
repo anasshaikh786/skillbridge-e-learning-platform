@@ -5,7 +5,6 @@ const SubSection = require("../models/Subsection")
 const User = require("../models/User")
 const CourseProgress = require("../models/CourseProgress")
 const RatingAndReview = require("../models/RatingandReview")
-const KnowledgeChunk = require("../models/KnowledgeChunk")
 const { uploadImageToCloudinary } = require("../utils/imageUploader")
 const { convertSecondsToDuration } = require("../utils/secToDuration")
 const { loadOwnedCourse, totalSeconds } = require("../utils/courseAccess")
@@ -420,7 +419,6 @@ exports.deleteCourse = async (req, res) => {
       Section.deleteMany({ _id: { $in: course.courseContent } }),
       RatingAndReview.deleteMany({ course: courseId }),
       CourseProgress.deleteMany({ courseID: courseId }),
-      KnowledgeChunk.deleteMany({ course: courseId }),
     ])
     await Course.findByIdAndDelete(courseId)
 

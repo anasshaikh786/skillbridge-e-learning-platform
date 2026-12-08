@@ -35,13 +35,11 @@ services:
         sync: false
       - key: MAIL_FROM_NAME
         value: SkillBridge
-      # AI (Claude) + optional dense embeddings for RAG
+      # AI (Claude)
       - key: ANTHROPIC_API_KEY
         sync: false
       - key: AI_MODEL
         value: claude-opus-5-5
-      - key: VOYAGE_API_KEY
-        sync: false
       # Payments
       - key: RAZORPAY_KEY
         sync: false

@@ -37,7 +37,7 @@ flowchart LR
   end
   subgraph Server [Express API - Render]
     API[REST controllers]
-    AIAPI[AI controllers] --> RET[Retrieval: BM25 + vectors + RRF]
+    AIAPI[AI controllers] --> RET[Keyword search over lectures]
     AIAPI --> LLM[Claude API]
   end
   API --> DB[(MongoDB Atlas)]
@@ -47,15 +47,13 @@ flowchart LR
   API --> PAY[Razorpay]
 ```
 
-### How the RAG tutor works
+### How the AI tutor works
 
-1. **Chunking.** Each course is split into an overview chunk, one chunk per lecture (title and description), and paragraph-based chunks of the lecture notes (capped at about 1,200 characters).
-2. **Indexing.** Chunks are stored in a `KnowledgeChunk` collection keyed by a SHA-1 content hash, so edits re-index only what changed. If `VOYAGE_API_KEY` is set, chunks also get dense embeddings, computed once per new or edited chunk.
-3. **Hybrid retrieval.** A question is scored with **Okapi BM25** (implemented from scratch) and, when available, **cosine similarity** on embeddings. The two rankings are merged with **Reciprocal Rank Fusion**. Chunks from the lecture being watched get a small boost.
-4. **Grounded generation.** The top chunks are passed to Claude inside `<source id="n">` tags. The model must cite ids, say when the material doesn't cover a question, and treat sources as data rather than instructions (prompt-injection hygiene).
-5. **Streaming.** Answers stream to the browser over Server-Sent Events. The client parses SSE from `fetch()` so it can send the JWT and stop generation mid-answer.
+1. **Find related lectures.** The course is loaded as a list of lectures (title, description and notes). The question's keywords are matched against each lecture, and the lectures with the most matches are picked. The lecture the student is watching gets a small bonus.
+2. **Ask Claude.** Those lectures and a course overview are sent to Claude, numbered as `<source id="n">`. The prompt tells Claude to answer from them, cite the numbers like `[1]`, and say when the course doesn't cover the question.
+3. **Stream the answer.** The answer is sent to the browser piece by piece using Server-Sent Events, so the student sees it appear as it's written.
 
-Quizzes and the instructor assistant use **structured outputs** (JSON Schema) and are validated server-side before reaching the UI.
+Quizzes and the instructor assistant ask Claude to reply in a given JSON format. The server parses and checks that JSON before sending it to the browser.
 
 ---
 
@@ -88,7 +86,7 @@ With no email provider configured in development, **OTP codes are printed to the
 |---|---|---|
 | root | `npm run dev` | Client and server together |
 | root | `npm run build` | Production React build |
-| server | `npm test` | Unit tests (tokenizer, BM25 ranking, chunking, hashing) |
+| server | `npm test` | Unit tests (keyword extraction, lecture scoring) |
 | server | `npm run seed [-- --demo]` | Seed categories (plus optional demo data) |
 | server | `node scripts/migrate-legacy.js [--apply]` | Migrate documents from the older schema |
 
